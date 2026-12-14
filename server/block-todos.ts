@@ -239,10 +239,15 @@ export function syncTodosForBlocks(
     const recordId = blockRecordId(pageId, blockId);
     const block = store.record(scope, "blocks", recordId);
     if (!block || block.kind !== "todo") continue;
-    // A to-do line with words that no todo names yet: it makes one.
+    // A to-do line with words that no todo names yet: it makes one. Only a
+    // document or a memo does this on its own; a canvas card or a database
+    // page keeps its lines to itself until one is linked by hand.
     if (!normalizeTodoId(block.todo_id) && block.todo_unlinked !== true) {
       const page = store.record(scope, "pages", pageId);
-      if (page && page.kind !== "todo" && !page.purging && !page.archived) {
+      if (
+        page && (page.kind === "document" || page.kind === "memo")
+        && !page.purging && !page.archived
+      ) {
         pendingOrder ??= freshTodoOrder(store, scope);
         if (makeTodoForBlock(store, actor, scope, pageId, recordId, block, page, nowIso, author, pendingOrder)) {
           pendingOrder -= 1024;
