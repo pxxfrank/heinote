@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.122",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复文档和闪念中的待办行需要手动点「同步到待办」才会出现在待办页签的问题：把文字行设为待办并输入文字后会自动创建并关联个人待办；取消同步或把待办移入回收站后不再自动重建。"
+      }
+    ]
+  },
+  {
     "version": "0.1.121",
     "date": "2026-12-14",
     "items": [
