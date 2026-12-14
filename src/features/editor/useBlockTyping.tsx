@@ -16,7 +16,7 @@ import {
 } from "../../core/inline-content";
 import type { Block, BlockMutation, InlineContent, Mention } from "../../core/types";
 import type { HistoryFocus } from "../../core/workspace-history";
-import { markdownShortcut } from "./adapters";
+import { markdownShortcutAtStart } from "./adapters";
 import { readBlocks } from "./block-clipboard";
 import { lastCodeLanguage, rememberCodeLanguage } from "./code-highlight";
 import {
@@ -44,6 +44,15 @@ import { markFreshTable, tableEntryCell } from "./SimpleTable";
 import { markFresh } from "../database/fresh";
 import type { Editor, PendingFocus } from "./editor-state";
 import { mediaLanding, type useMedia } from "./useMedia";
+
+/** Block kinds a Markdown marker may turn into another: the text-bearing
+ *  kinds whose words stay when the kind changes. A code block types its
+ *  markers as code, and files, tables, page links, rules and media are not
+ *  lines of words. */
+const SHORTCUT_BLOCK_KINDS: ReadonlySet<string> = new Set([
+  "text", "heading1", "heading2", "heading3", "heading4", "heading5",
+  "todo", "bullet", "numbered", "quote", "callout",
+]);
 
 /* The content with an arrow in place of the "->" / "-》" / "-＞" or "<-" / "＜-"
    just typed before the caret, or null. Not inside inline code. Avoids turning
@@ -225,14 +234,20 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
   };
 
   /** `# `, `- `, `1. `, `[] `, `> `, `"` — applied on the space that closes
-   *  the trigger, and only when the caret is at the end of an untouched
-   *  paragraph. */
+   *  the trigger, and for a fence/equation on Enter. The marker must stand at
+   *  the very start of the line with the caret right after it: the words
+   *  after it stay, and a block of any text-bearing kind (a heading already
+   *  set, say) takes the new kind. */
   const applyBlockShortcut = (block: Block, element: HTMLElement): boolean => {
-    if (block.kind !== "text") return false;
+    if (!SHORTCUT_BLOCK_KINDS.has(block.kind)) return false;
     const text = element.textContent ?? "";
-    if (caretOffset(element) !== text.length) return false;
-    const shortcut = markdownShortcut(text);
+    const caret = caretOffset(element);
+    const shortcut = markdownShortcutAtStart(text, caret);
     if (!shortcut) return false;
+    const rest = text.slice(caret);
+    // A rule or a block equation holds no line of words: its marker turns
+    // the line into one only when nothing stands after it.
+    if ((shortcut.kind === "divider" || shortcut.kind === "equation") && rest.trim()) return false;
     // A fence that names its language (```python) sets it — and is the
     // language the next code block starts in, as one picked from the menu is.
     if (shortcut.language) rememberCodeLanguage(shortcut.language);
@@ -252,9 +267,11 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
       });
       return true;
     }
+    // The words after the marker stay; the marker itself goes.
+    const remaining = replaceRange(block.content, 0, caret, "");
     const converted = updateBlockFields(tree, block.id, {
       kind: shortcut.kind,
-      content: [],
+      content: remaining,
       checked: shortcut.kind === "todo" ? shortcut.checked ?? false : undefined,
       language: shortcut.kind === "code" ? shortcut.language ?? lastCodeLanguage() : undefined,
     });
@@ -262,9 +279,9 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
     if (!converted || (shortcut.kind === "divider" && !inserted)) return false;
     // The space that set the shortcut off is written first, as typing, so ⌘Z
     // gives back "# " rather than a heading — the way Notion's undo does.
-    execute(updateBlockContent(tree, block.id, replaceRange(block.content, text.length, text.length, " ")));
+    execute(updateBlockContent(tree, block.id, replaceRange(block.content, caret, caret, " ")));
     annotateHistory("insert");
-    checkpointHistory(caretAt(page.id, block.id, text.length + 1));
+    checkpointHistory(caretAt(page.id, block.id, caret + 1));
     element.innerHTML = "";
     if (inserted) {
       execute({ mutations: [...converted.mutations, ...inserted.mutations], focus: inserted.focus });

@@ -20,6 +20,15 @@ export function markdownShortcut(value: string): { kind: BlockKind; checked?: bo
   return blockShortcut(value);
 }
 
+/** The block shortcut a line stands for when its marker was typed at the very
+ *  start of the line — `#` before the words it heads, `##` before a heading's
+ *  words to turn it into a second-level heading — and `caret` sits right
+ *  after the marker. The words after it are the line's own and stay. */
+export function markdownShortcutAtStart(value: string, caret: number): { kind: BlockKind; checked?: boolean; language?: string } | null {
+  if (caret <= 0 || caret > value.length) return null;
+  return markdownShortcut(value.slice(0, caret));
+}
+
 /** Markdown → paragraphs lives in core/markdown-blocks.ts (the importer on
  *  the server uses it too); a tree's Markdown and HTML-clipped forms live in
  *  core/export-markdown.ts. Kept here for the window's imports. */

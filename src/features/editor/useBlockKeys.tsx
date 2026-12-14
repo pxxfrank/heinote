@@ -505,7 +505,8 @@ export function blockKeys(editor: Editor & BlockTyping) {
       event.preventDefault();
       // A fence (```, ```python, ···python) or block equation opener ($$, ¥¥) closed by Enter becomes that block.
       const plainInput = element.textContent ?? "";
-      if (!event.shiftKey && isEnterBlockShortcut(plainInput) && applyBlockShortcut(block, element)) return;
+      const marker = plainInput.slice(0, caretOffset(element));
+      if (!event.shiftKey && isEnterBlockShortcut(marker) && applyBlockShortcut(block, element)) return;
       if (event.shiftKey) {
         const caret = caretOffset(element);
         execute(updateBlockContent(tree, block.id, replaceRange(block.content, caret, caret, "\n")), {

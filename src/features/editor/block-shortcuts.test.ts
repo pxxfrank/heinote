@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBlock, pageLine } from "../../core/block-tree";
 import { MENTION_CHAR } from "../../core/inline-content";
 import type { BlockKind, BlockTree } from "../../core/types";
-import { isEnterBlockShortcut, markdownShortcut } from "./adapters";
+import { isEnterBlockShortcut, markdownShortcut, markdownShortcutAtStart } from "./adapters";
 import { blockKeyHint, blockKindForKey } from "./block-registry";
 import { isConvertibleParagraph, toggleBlockKind } from "./editor-commands";
 import { mentionItems } from "./mentions";
@@ -257,6 +257,22 @@ describe("Chinese IME block shortcuts, slash aliases, and date mentions", () => 
     expect(markdownShortcut("————")).toEqual({ kind: "divider" });
     // Standard two-character Chinese dash must not trigger a divider.
     expect(markdownShortcut("——")).toBeNull();
+  });
+
+  it("reads a block marker typed at the start of a line, with the line's words after it", () => {
+    // Typed at the very start, the marker names the kind; the words stay.
+    expect(markdownShortcutAtStart("#hello", 1)).toEqual({ kind: "heading1" });
+    expect(markdownShortcutAtStart("## 标题", 2)).toEqual({ kind: "heading2" });
+    expect(markdownShortcutAtStart("###标题", 3)).toEqual({ kind: "heading3" });
+    expect(markdownShortcutAtStart("- 一项", 1)).toEqual({ kind: "bullet" });
+    expect(markdownShortcutAtStart("> 引用", 1)).toEqual({ kind: "quote" });
+    expect(markdownShortcutAtStart("```python hello", 9)).toEqual({ kind: "code", language: "python" });
+    // A marker anywhere but the start of the line does nothing.
+    expect(markdownShortcutAtStart("hello # world", 7)).toBeNull();
+    expect(markdownShortcutAtStart("hello world", 12)).toBeNull();
+    // And the caret has to be right after the marker.
+    expect(markdownShortcutAtStart("#hello", 99)).toBeNull();
+    expect(markdownShortcutAtStart("#hello", 0)).toBeNull();
   });
 
   it("matches Chinese aliases in slashCommands and Chinese date names in mentionItems", () => {

@@ -245,3 +245,39 @@ test("FormatToolbar offers text-only actions while BlockMenu Turn into menu disp
   await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "无序列表" })).toContainText("⌘⌥5");
   await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "代码块" })).toContainText("⌘⌥8");
 });
+
+test("markdown markers typed at the start of a line convert it and keep its words", async ({ page }) => {
+  await openPage(page, "blkfmt-md-start", "Markdown Start");
+  const editable = () => page.locator('.block__editable[contenteditable="true"]').first();
+  const blockRow = () => page.locator(".block").first();
+
+  await editable().click();
+  await editable().pressSequentially("hello world");
+
+  // A marker typed before the line's words turns the line into its kind, the
+  // words staying.
+  await selectIn(editable(), 0, 0);
+  await page.keyboard.type("#");
+  await page.keyboard.press("Space");
+  await expect(blockRow()).toHaveClass(/\bblock--heading1\b/);
+  await expect(editable()).toHaveText("hello world");
+
+  // A heading already set takes another level from the front.
+  await selectIn(editable(), 0, 0);
+  await page.keyboard.type("##");
+  await page.keyboard.press("Space");
+  await expect(blockRow()).toHaveClass(/\bblock--heading2\b/);
+  await expect(editable()).toHaveText("hello world");
+
+  // Any text-bearing kind does the same.
+  await selectIn(editable(), 0, 0);
+  await page.keyboard.type("-");
+  await page.keyboard.press("Space");
+  await expect(blockRow()).toHaveClass(/\bblock--bullet\b/);
+  await expect(editable()).toHaveText("hello world");
+
+  // Undo gives back the marker as typed, not the conversion.
+  await page.keyboard.press("Meta+z");
+  await expect(blockRow()).toHaveClass(/\bblock--heading2\b/);
+  await expect(editable()).toHaveText("- hello world");
+});
