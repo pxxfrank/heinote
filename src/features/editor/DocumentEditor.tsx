@@ -1844,7 +1844,7 @@ export function DocumentEditor({
     try {
       const todo = await createTodo({ sourcePageId: todoSourcePageId, sourceBlockId: block.id });
       if (standalone) {
-        execute(updateBlockFields(tree, block.id, { todo_id: todo.id, due_at: todo.dueAt ?? undefined }));
+        execute(updateBlockFields(tree, block.id, { todo_id: todo.id, due_at: todo.dueAt ?? undefined, todo_unlinked: undefined }));
       }
       toast("已同步到待办", "success");
     } catch (reason) {
@@ -4059,7 +4059,7 @@ export function DocumentEditor({
             if (readOnly || blockMenu.ids.length !== 1) return undefined;
             const block = tree.by_id[blockMenu.ids[0]];
             if (!block?.todo_id) return undefined;
-            return () => execute(updateBlockFields(tree, block.id, { todo_id: undefined }));
+            return () => execute(updateBlockFields(tree, block.id, { todo_id: undefined, todo_unlinked: true }));
           })()}
           onDelete={() => deleteSelected(blockMenu.ids)}
           onDuplicate={() => duplicateSelected(blockMenu.ids)}

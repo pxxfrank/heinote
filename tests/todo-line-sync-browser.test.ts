@@ -69,12 +69,8 @@ test("a document's to-do line and its todo stay in step, both ways", async ({ pa
   const row = page.locator(`.block[data-block-id="${line!.id}"]`);
   await expect(row).toBeVisible();
 
-  // The line's menu makes the todo.
-  await row.hover();
-  await row.locator(".block__handle").click();
-  await page.getByRole("menuitem", { name: "同步到待办", exact: true }).click();
-  await expect(page.getByText("已同步到待办", { exact: true })).toBeVisible();
-  // The server's reset brings the link onto the line.
+  // Marking the line as a to-do made its todo; the line names it, no menu
+  // needs to be opened.
   await expect(row.locator(".block__todo-synced")).toBeVisible();
   const listed = await page.request.get(`${app.url}/api/v1/todos?status=all`, { headers: auth }).then((response) => response.json());
   const todo = listed.todos.find((item: { sourcePageId: string | null }) => item.sourcePageId === created.id);

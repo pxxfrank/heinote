@@ -396,7 +396,7 @@ POST /api/v1/pages/:id/copy
 - `POST /todos` 与 `PATCH /todos/:id` 中的 `note` 按与页面/闪念相同的 Markdown 规则解析（支持链接、格式、子清单及 `/api/v1/files/personal?path=...` 图片/文件引用）；`note` 与 `blockTree` 互斥；`attachments` 支持任意已上传的个人空间图片或文件附件。仅传 `attachments` 或 `note` 创建待办时，标题可省略（服务端自动生成兜底标题）。
 - 完成时间 `completedAt` 为 ISO 时间戳；设为已完成未传 `completedAt` 时由服务端记录当前时间；传 `completed: false` 或 `completedAt: null` 则退回未完成。
 - 到期时间 `dueAt` 为 ISO 时间戳，可省略；传 `null` 清除。返回的每条待办带有 `dueAt`（或 `null`）、`sourcePageId`、`sourceBlockId` 与 `sourcePage`（来源页面，`memo` 也可以是来源）。
-- **与文档 / 闪念的待办行双向同步**：`POST /todos` 传 `sourcePageId` 与 `sourceBlockId`（同一账号个人空间里某个非待办页面——文档、画布、数据库页或 `memo`——中的 `kind: "todo"` 块）时，标题、完成状态与到期时间取自该行，并把 `todo_id` 写回该块；同一待办行不能重复同步（409）。此后该待办的标题、完成状态、`dueAt` 与页面中该行的文字、勾选、`due_at` 互相写回（页面待办行的块字段 `todo_id` 指向待办，`due_at` 为到期时间），使待办移入回收站或彻底删除时取消该行的链接。待办标题为空时不覆盖；页面删除或待办行改为非待办时待办本身保留并解除来源。
+- **与文档 / 闪念的待办行双向同步**：在个人空间的非待办页面（文档、画布、数据库页或 `memo`）里写入一个带文字的 `kind: "todo"` 块——新建待办行、把已有文字的块改为待办，或编辑一个尚未关联的旧待办行——会自动为该行创建并关联一条个人待办（空行在写入文字后创建），无需手动同步。也可以显式 `POST /todos` 传 `sourcePageId` 与 `sourceBlockId` 关联一个尚未关联的行；同一待办行不能重复同步（409）。此后该待办的标题、完成状态、`dueAt` 与页面中该行的文字、勾选、`due_at` 互相写回（页面待办行的块字段 `todo_id` 指向待办，`due_at` 为到期时间）。把 `todo_id` 去掉或把待办移入回收站/彻底删除会取消该行的链接并记下 `todo_unlinked: true`，该行之后的编辑不再自动创建新待办；显式同步会清除该标记。待办标题为空时不覆盖；页面删除或待办行改为非待办时待办本身保留并解除来源。
 - 关联的每篇页面返回 `{ pageId, title, icon, status }`；原页面入回收站或彻底删除后分别呈现 `trashed` / `deleted`，不破坏待办记录本身。
 
 ## 批量导入接口（分片与断点续传）

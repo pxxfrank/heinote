@@ -521,18 +521,24 @@ export function duplicateBlocks(
   const orders = ordersBetween(last.order, next?.order, tops.length);
   const copies: Block[] = [];
   const roots: string[] = [];
+  /** A copy is a line of its own: no todo of its source's follows it. */
+  const copiedBlock = (block: Block, id: string, parentId: string | null): Block => {
+    const copy = { ...structuredClone(block), id, parent_id: parentId };
+    delete copy.todo_id;
+    delete copy.todo_unlinked;
+    return copy;
+  };
   const walk = (sourceId: string, copyId: string) => {
     for (const child of orderedBlocks(tree, sourceId)) {
       const childId = idFactory();
-      copies.push({ ...structuredClone(child), id: childId, parent_id: copyId });
+      copies.push(copiedBlock(child, childId, copyId));
       walk(child.id, childId);
     }
   };
   tops.forEach((top, index) => {
     const copyId = idFactory();
     roots.push(copyId);
-    copies.push({ ...structuredClone(top), id: copyId, parent_id: last.parent_id, order: orders[index] });
-    walk(top.id, copyId);
+    copies.push({ ...copiedBlock(top, copyId, last.parent_id), order: orders[index] });
   });
   return {
     transaction: {
@@ -795,8 +801,15 @@ export function reidentify(fragment: BlockTree, idFactory: () => string, keep: (
   const ids = new Map(Object.values(fragment.by_id).map((block) => [block.id, keep(block) ? block.id : idFactory()]));
   const byId: Record<string, Block> = {};
   for (const block of Object.values(fragment.by_id)) {
+    const kept = keep(block);
     const id = ids.get(block.id) as string;
     const copy = structuredClone(block);
+    // A copy is a line of its own: it does not stay in step with the todo
+    // the block it was copied from belongs to.
+    if (!kept) {
+      delete copy.todo_id;
+      delete copy.todo_unlinked;
+    }
     if (copy.edge) {
       copy.edge = {
         ...copy.edge,

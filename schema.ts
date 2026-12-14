@@ -197,6 +197,9 @@ const paragraphFields = {
   /** The personal todo this to-do line is also kept in step with; set only on
    *  personal pages and memos, where one person's todos live. */
   todo_id: t.string(256).optional(),
+  /** A to-do line whose link to the todo list was taken off by hand: its
+   *  edits do not make a new todo for it again. */
+  todo_unlinked: t.bool().optional(),
   language: t.string().optional(),
   color: t.choice(...CONTENT_COLORS).optional(),
   /** A callout's emoji, in place of the default 💡. */

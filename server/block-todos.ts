@@ -16,14 +16,15 @@
    Only personal pages and memos take part: a todo is one person's, and a
    block in a shared space cannot hold a link that means one person's todo. */
 
-import { inlinePlainText } from "../src/core/inline-content.ts";
+import { inlineFromText, inlinePlainText } from "../src/core/inline-content.ts";
 import { contentOfRuns, storedRuns } from "../src/core/stored-runs.ts";
 import { titleRuns } from "../src/core/title.ts";
 import { normalizeDueAt, normalizeTodoId } from "../src/core/todos.ts";
 import type { InlineContent } from "../src/core/types.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
 import type { Actor, Row, Store } from "./store.ts";
-import { fail } from "./store.ts";
+import { fail, id } from "./store.ts";
+import { recordTokenEvent } from "./token-identity.ts";
 
 const stamp = (): string => new Date().toISOString();
 const authorOf = (actor: Actor): string => actor.displayName ?? actor.user.displayName;
@@ -48,6 +49,34 @@ export function todoTitleFromBlock(store: Store, scope: string, pageId: string, 
   const block = store.record(scope, "blocks", blockRecordId(pageId, blockId));
   if (!block || block.kind !== "todo") return null;
   return lineContentOfBlock(block);
+}
+
+/** A fresh todo's name and words from the line, or null when the line is
+ *  empty — an empty to-do line waits for words before it makes a todo. */
+function freshTodoTitle(block: Row): { content: InlineContent; words: string } | null {
+  const content = lineContentOfBlock(block);
+  const words = wordsOf(content).trim();
+  if (!words) return null;
+  if (words.length <= 500) return { content, words };
+  const clipped = words.slice(0, 500);
+  return { content: titleRuns(inlineFromText(clipped)), words: clipped };
+}
+
+/** Where a new active todo stands: before the ones already there, as
+ *  createPersonalTodo puts one. */
+function freshTodoOrder(store: Store, scope: string): number {
+  const rows = store.all(
+    "SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
+    scope,
+  );
+  let min = 1024;
+  for (const row of rows) {
+    const value = JSON.parse(String(row.value)) as Row;
+    if (value.archived || value.completed_at || value.purging) continue;
+    const order = typeof value.todo_order === "number" && Number.isFinite(value.todo_order) ? value.todo_order : 0;
+    if (order < min) min = order;
+  }
+  return min - 1024;
 }
 
 function sameJson(left: unknown, right: unknown): boolean {
@@ -121,21 +150,67 @@ function forgetLine(store: Store, scope: string, pageId: string, blockId: string
   }
 }
 
-/** Take a line's link off — the todo went to the trash, or is being deleted. */
+/** Take a line's link off — the todo went to the trash, or is being deleted.
+ *  The line remembers it was let go, so an edit does not make a new todo. */
 export function unlinkBlockFromTodo(store: Store, scope: string, pageId: string, blockId: string, todoId: string): void {
   const recordId = blockRecordId(pageId, blockId);
   const block = store.record(scope, "blocks", recordId);
   if (!block || normalizeTodoId(block.todo_id) !== todoId) return;
-  const next: Row = { ...block };
+  const next: Row = { ...block, todo_unlinked: true };
   delete next.todo_id;
   store.put(scope, "blocks", recordId, next);
   store.collaboration.reset(scope, pageId);
   store.collaboration.noteScope(scope);
 }
 
+/** A to-do line with words, written in a personal page or memo, makes its own
+ *  todo: the line's name, tick and due moment go to it, and the line names it
+ *  back. A line the person unlinked by hand (`todo_unlinked`) is left alone. */
+function makeTodoForBlock(
+  store: Store,
+  actor: Actor,
+  scope: string,
+  pageId: string,
+  recordId: string,
+  block: Row,
+  page: Row,
+  nowIso: string,
+  author: string,
+  order: number,
+): boolean {
+  const title = freshTodoTitle(block);
+  if (!title) return false;
+  const todoId = id();
+  const todo: Row = {
+    id: todoId,
+    icon: "",
+    kind: "todo",
+    title_content: title.content,
+    created_at: nowIso,
+    updated_at: nowIso,
+    created_by: author,
+    updated_by: author,
+    todo_order: order,
+    source_page_id: pageId,
+    source_block_id: String(block.id),
+  };
+  const due = normalizeDueAt(block.due_at);
+  if (due) todo.due_at = due;
+  if (block.checked === true) todo.completed_at = nowIso;
+  if (page.kind !== "memo") todo.linked_page_ids = [pageId];
+  store.put(scope, "pages", todoId, todo);
+  const nextBlock: Row = { ...block, todo_id: todoId };
+  delete nextBlock.todo_unlinked;
+  store.put(scope, "blocks", recordId, nextBlock);
+  recordTokenEvent(store.db, actor.tokenId, { action: "create", pageId: todoId, pageTitle: title.words });
+  return true;
+}
+
 /** Keep the todos of these to-do lines in step with them. Called after a
  *  page's blocks were saved: `changed` lines whose words, tick or due moment
- *  may have moved, `deleted` ones that are gone. */
+ *  may have moved, `deleted` ones that are gone. A to-do line with words and
+ *  no todo yet makes one — that is how marking a line a to-do in a page puts
+ *  it in the todo list. */
 export function syncTodosForBlocks(
   store: Store,
   scope: string,
@@ -146,13 +221,36 @@ export function syncTodosForBlocks(
   if (scope !== personalScopeOf(actor)) return;
   const nowIso = stamp();
   const author = authorOf(actor);
-  // A line whose link was taken off in the page: its todo keeps its name,
-  // tick and due moment, and stands on its own.
-  for (const blockId of changes.unlinked ?? []) forgetLine(store, scope, pageId, blockId, nowIso);
+  let touched = false;
+  let pendingOrder: number | null = null;
+  // A line whose link was taken off: its todo keeps its name, tick and due
+  // moment, and stands on its own. The line remembers it was let go, so an
+  // edit does not quietly make a new todo for it.
+  for (const blockId of changes.unlinked ?? []) {
+    forgetLine(store, scope, pageId, blockId, nowIso);
+    const recordId = blockRecordId(pageId, blockId);
+    const block = store.record(scope, "blocks", recordId);
+    if (block && block.kind === "todo" && block.todo_unlinked !== true) {
+      store.put(scope, "blocks", recordId, { ...block, todo_unlinked: true });
+      touched = true;
+    }
+  }
   for (const blockId of changes.changed ?? []) {
     const recordId = blockRecordId(pageId, blockId);
     const block = store.record(scope, "blocks", recordId);
     if (!block || block.kind !== "todo") continue;
+    // A to-do line with words that no todo names yet: it makes one.
+    if (!normalizeTodoId(block.todo_id) && block.todo_unlinked !== true) {
+      const page = store.record(scope, "pages", pageId);
+      if (page && page.kind !== "todo" && !page.purging && !page.archived) {
+        pendingOrder ??= freshTodoOrder(store, scope);
+        if (makeTodoForBlock(store, actor, scope, pageId, recordId, block, page, nowIso, author, pendingOrder)) {
+          pendingOrder -= 1024;
+          touched = true;
+          continue;
+        }
+      }
+    }
     const todo = linkedTodoOf(store, scope, pageId, block);
     if (!todo) {
       // A line that names no todo here: its link is stale (the todo is gone),
@@ -161,8 +259,7 @@ export function syncTodosForBlocks(
         const next: Row = { ...block };
         delete next.todo_id;
         store.put(scope, "blocks", recordId, next);
-        store.collaboration.reset(scope, pageId);
-        store.collaboration.noteScope(scope);
+        touched = true;
       }
       continue;
     }
@@ -171,6 +268,10 @@ export function syncTodosForBlocks(
     store.put(scope, "pages", String(todo.id), nextTodo);
   }
   for (const blockId of changes.deleted ?? []) forgetLine(store, scope, pageId, blockId, nowIso);
+  if (touched) {
+    store.collaboration.reset(scope, pageId);
+    store.collaboration.noteScope(scope);
+  }
 }
 
 /** Write a change to a line outside the edit pipeline, so the page's editors
@@ -227,6 +328,8 @@ export function linkTodoToBlock(
     fail(400, "要同步的待办行不存在。", "bad_request");
   }
   const next: Row = { ...block, todo_id: String(input.todo.id) };
+  // Linking by hand takes back an earlier "don't keep a todo for this line".
+  delete next.todo_unlinked;
   const due = normalizeDueAt(input.todo.due_at);
   if (due) next.due_at = due;
   else delete next.due_at;
