@@ -2,6 +2,7 @@ import {
   AtSign,
   Ban,
   Calendar,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
@@ -37,6 +38,7 @@ import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { BottomSheet } from "../../components/BottomSheet";
+import { DueDatePopover } from "../../components/DueDatePopover";
 import { Modal } from "../../components/Modal";
 import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
 import { clipboardFiles, copyText, isFilePaste } from "../../core/clipboard";
@@ -54,8 +56,10 @@ import {
   formatTodoCreated,
   formatTodoDayFull,
   formatTodoDayLabel,
+  formatTodoDue,
   formatTodoDuration,
   formatTodosDayMarkdown,
+  isTodoDueOverdue,
   localDateKey,
   localTimeHHMM,
   normalizeLinkedPageIds,
@@ -891,6 +895,7 @@ interface TodoRowProps {
   onStartEditTitle(todoId: string | null): void;
   onSaveTitle(todo: TodoDto, nextTitleContent: InlineContent): Promise<void>;
   onSaveDetail(todo: TodoDto, nextTree: BlockTree): Promise<void>;
+  onSaveDue(todo: TodoDto, dueAt: string | null): Promise<void>;
   onAttachFilesToTodo(todo: TodoDto, files: File[], baseTree?: BlockTree): Promise<void>;
   onToggleComplete(todo: TodoDto): Promise<void>;
   onTogglePin(todo: TodoDto): Promise<void>;
@@ -926,6 +931,7 @@ function TodoRow({
   onStartEditTitle,
   onSaveTitle,
   onSaveDetail,
+  onSaveDue,
   onAttachFilesToTodo,
   onToggleComplete,
   onTogglePin,
@@ -961,6 +967,8 @@ function TodoRow({
 
   const [dragOverPos, setDragOverPos] = useState<"before" | "after" | null>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
+  const [dueAnchor, setDueAnchor] = useState<AnchorRect | null>(null);
+  const dueOverdue = Boolean(todo.dueAt) && !todo.completed && isTodoDueOverdue(todo.dueAt);
   const [rowMention, setRowMention] = useState<InlineMentionTrigger | null>(null);
   const [rowMentionDismissedAt, setRowMentionDismissedAt] = useState<number | null>(null);
   const [rowMentionIndex, setRowMentionIndex] = useState(0);
@@ -1432,9 +1440,31 @@ function TodoRow({
               </span>
             ) : null}
 
-            {todo.linkedPages.length > 0 ? (
+            {todo.sourcePage ? (
               <span className="todo-row__chips">
-                {todo.linkedPages.map((ref) => {
+                <span className={`todo-chip todo-chip--source ${todo.sourcePage.status === "deleted" ? "todo-chip--deleted" : todo.sourcePage.status === "trashed" ? "todo-chip--trashed" : ""}`}>
+                  <button
+                    type="button"
+                    className="todo-chip__open"
+                    disabled={todo.sourcePage.status === "deleted"}
+                    title={
+                      todo.sourcePage.status === "deleted"
+                        ? "来源页面已永久删除"
+                        : `来自 ${todo.sourcePage.title}：与页面中的待办行双向同步`
+                    }
+                    onClick={() => onOpenPage(todo.sourcePage!)}
+                  >
+                    <ListTodo size={11} aria-hidden="true" />
+                    <span className="todo-chip__label">{todo.sourcePage.title}</span>
+                    {todo.sourcePage.status === "trashed" ? <span className="todo-chip__tag">回收站</span> : null}
+                  </button>
+                </span>
+              </span>
+            ) : null}
+
+            {todo.linkedPages.some((ref) => ref.pageId !== todo.sourcePageId) ? (
+              <span className="todo-row__chips">
+                {todo.linkedPages.filter((ref) => ref.pageId !== todo.sourcePageId).map((ref) => {
                   const degraded = ref.status === "deleted";
                   const trashed = ref.status === "trashed";
                   return (
@@ -1477,6 +1507,31 @@ function TodoRow({
         </div>
 
         <div className="todo-row__trail">
+          <button
+            type="button"
+            className={[
+              "todo-row__due",
+              todo.dueAt ? "has-due" : "",
+              dueOverdue ? "is-overdue" : "",
+            ].filter(Boolean).join(" ")}
+            data-pop-group={`todo-due-${todo.id}`}
+            title={todo.dueAt ? `到期时间 ${formatTodoDue(todo.dueAt)}` : "设置到期时间"}
+            aria-label={todo.dueAt ? `到期时间 ${formatTodoDue(todo.dueAt)}` : "设置到期时间"}
+            onClick={(event) => setDueAnchor(rectOf(event.currentTarget))}
+          >
+            <CalendarClock size={12} aria-hidden="true" />
+            {todo.dueAt ? <span>{formatTodoDue(todo.dueAt)}</span> : null}
+          </button>
+          <DueDatePopover
+            open={Boolean(dueAnchor)}
+            anchor={dueAnchor}
+            group={`todo-due-${todo.id}`}
+            value={todo.dueAt}
+            title="到期时间"
+            onSave={(iso) => { void onSaveDue(todo, iso).finally(() => setDueAnchor(null)); }}
+            onClear={() => { void onSaveDue(todo, null).finally(() => setDueAnchor(null)); }}
+            onClose={() => setDueAnchor(null)}
+          />
           {todo.completed ? (
             <button
               type="button"
@@ -2101,6 +2156,16 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   }, [bumpTodoRefresh, toast]);
 
+  const handleSaveDue = async (todo: TodoDto, dueAt: string | null) => {
+    try {
+      const updated = await updateTodo(todo.id, { dueAt });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "保存日期失败", "error");
+    }
+  };
+
   const handleAttachFilesToTodo = useCallback(async (todo: TodoDto, files: File[], baseTree?: BlockTree) => {
     if (!files.length) return;
     const refusal = refuseFiles(files);
@@ -2315,6 +2380,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onStartEditTitle={setEditingTitleId}
       onSaveTitle={handleSaveTitle}
       onSaveDetail={handleSaveDetail}
+      onSaveDue={handleSaveDue}
       onAttachFilesToTodo={handleAttachFilesToTodo}
       onToggleComplete={handleToggleComplete}
       onTogglePin={handleTogglePin}

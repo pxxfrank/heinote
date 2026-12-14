@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessagesSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, ExternalLink, Group, Image as ImageIcon, Link, Link2, ListTodo, MessagesSquare, Palette, Replace, Rows3, Trash2, Unlink } from "lucide-react";
 import { useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -36,6 +36,9 @@ export function BlockMenu({
   onTableHeader,
   onTableFit,
   onTurnIntoLink,
+  onSyncTodo,
+  onOpenTodo,
+  onUnlinkTodo,
 }: {
   anchor: AnchorRect;
   blocks: Block[];
@@ -62,6 +65,11 @@ export function BlockMenu({
   onTableFit?(block: Block): void;
   /** A card back to the line it came from: its address, linked. */
   onTurnIntoLink?(): void;
+  /** A to-do line's own actions: keep it in the personal todo
+   *  list, open that todo, or stop keeping the two in step. */
+  onSyncTodo?(): void;
+  onOpenTodo?(): void;
+  onUnlinkTodo?(): void;
 }) {
   const turnRef = useRef<HTMLButtonElement | null>(null);
   const colorRef = useRef<HTMLButtonElement | null>(null);
@@ -106,6 +114,14 @@ export function BlockMenu({
               <MenuItem icon={<Rows3 size={16} />} label="标题行" selected={headers.header_row} onSelect={() => { onClose(); onTableHeader(table, "header_row"); }} />
               <MenuItem icon={<Columns3 size={16} />} label="标题列" selected={headers.header_column} onSelect={() => { onClose(); onTableHeader(table, "header_column"); }} />
               {onTableFit ? <MenuItem icon={<ArrowLeftRight size={16} />} label="自动适配列宽" onSelect={() => { onClose(); onTableFit(table); }} /> : null}
+              <MenuDivider />
+            </>
+          ) : null}
+          {!several && kind === "todo" && (onSyncTodo || onOpenTodo || onUnlinkTodo) ? (
+            <>
+              {onSyncTodo ? <MenuItem icon={<ListTodo size={16} />} label="同步到待办" onSelect={() => { onClose(); onSyncTodo(); }} /> : null}
+              {onOpenTodo ? <MenuItem icon={<ExternalLink size={16} />} label="打开待办" onSelect={() => { onClose(); onOpenTodo(); }} /> : null}
+              {onUnlinkTodo ? <MenuItem icon={<Unlink size={16} />} label="取消同步" onSelect={() => { onClose(); onUnlinkTodo(); }} /> : null}
               <MenuDivider />
             </>
           ) : null}

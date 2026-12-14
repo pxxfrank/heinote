@@ -1429,6 +1429,7 @@ export class WebhookManager {
         title,
         completed: Boolean(completedAt),
         completedAt,
+        dueAt: typeof next.due_at === "string" && next.due_at ? next.due_at : null,
         pinned: Boolean(next.pinned),
         color: typeof next.color === "string" && next.color ? next.color : null,
         linkedPageIds,

@@ -1189,6 +1189,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                           standalone={{
                             compact: true,
                             autoFocus: true,
+                            todoSourcePageId: editingMemo.memo.id,
                             onTreeChange: (nextTree) => {
                               setEditingMemo((prev) => (prev && prev.memo.id === memo.id ? { ...prev, tree: nextTree } : prev));
                             },

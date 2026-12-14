@@ -1,0 +1,87 @@
+.due-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  width: min(286px, calc(100vw - 24px));
+}
+
+.due-pop__head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.due-pop__presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.due-pop__preset {
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 0;
+  cursor: pointer;
+}
+
+.due-pop__preset:hover {
+  background: var(--hover, var(--block-selected));
+}
+
+.due-pop__preset.is-active {
+  border-color: var(--blue);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.due-pop__fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.due-pop__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.due-pop__field input {
+  width: 100%;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 6px;
+}
+
+.due-pop__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.due-pop__clear {
+  border: none;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+.due-pop__clear:hover {
+  color: var(--red);
+}

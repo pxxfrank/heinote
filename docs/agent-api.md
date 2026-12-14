@@ -382,8 +382,8 @@ POST /api/v1/pages/:id/copy
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/todos` | 列出个人待办、统计（`counts`）、已完成日期树（`days`）与颜色类型名（`colorLabels`） |
-| POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`color`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt` |
-| PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、背景色（`color`）、置顶、排序或完成状态/补录时间 |
+| POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`color`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt`、`dueAt`，或用 `sourcePageId` + `sourceBlockId` 从文档/闪念的待办行创建 |
+| PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、背景色（`color`）、置顶、排序、完成状态/补录时间或到期时间（`dueAt`） |
 | PUT | `/todos/colors` | 设置或清空个人待办颜色类型名称 `{ labels }` |
 | DELETE | `/todos/:id` | 默认软删进回收站；传 `?permanent=true` 彻底删除 |
 | POST | `/todos/:id/restore` | 从回收站恢复待办 |
@@ -395,6 +395,8 @@ POST /api/v1/pages/:id/copy
 - `POST /todos` 与 `PATCH /todos/:id` 中的 `color` 支持 9 种内容背景色（`gray|brown|orange|yellow|green|blue|purple|pink|red`）；更新时传 `null` 或 `""` 可清除背景色。`PUT /todos/colors` 接受 `{ labels: { [color]: "名称" | null } }` 合并更新（传 `null` 或空串清除对应自定义名称）。
 - `POST /todos` 与 `PATCH /todos/:id` 中的 `note` 按与页面/闪念相同的 Markdown 规则解析（支持链接、格式、子清单及 `/api/v1/files/personal?path=...` 图片/文件引用）；`note` 与 `blockTree` 互斥；`attachments` 支持任意已上传的个人空间图片或文件附件。仅传 `attachments` 或 `note` 创建待办时，标题可省略（服务端自动生成兜底标题）。
 - 完成时间 `completedAt` 为 ISO 时间戳；设为已完成未传 `completedAt` 时由服务端记录当前时间；传 `completed: false` 或 `completedAt: null` 则退回未完成。
+- 到期时间 `dueAt` 为 ISO 时间戳，可省略；传 `null` 清除。返回的每条待办带有 `dueAt`（或 `null`）、`sourcePageId`、`sourceBlockId` 与 `sourcePage`（来源页面，`memo` 也可以是来源）。
+- **与文档 / 闪念的待办行双向同步**：`POST /todos` 传 `sourcePageId` 与 `sourceBlockId`（同一账号个人空间里某个非待办页面——文档、画布、数据库页或 `memo`——中的 `kind: "todo"` 块）时，标题、完成状态与到期时间取自该行，并把 `todo_id` 写回该块；同一待办行不能重复同步（409）。此后该待办的标题、完成状态、`dueAt` 与页面中该行的文字、勾选、`due_at` 互相写回（页面待办行的块字段 `todo_id` 指向待办，`due_at` 为到期时间），使待办移入回收站或彻底删除时取消该行的链接。待办标题为空时不覆盖；页面删除或待办行改为非待办时待办本身保留并解除来源。
 - 关联的每篇页面返回 `{ pageId, title, icon, status }`；原页面入回收站或彻底删除后分别呈现 `trashed` / `deleted`，不破坏待办记录本身。
 
 ## 批量导入接口（分片与断点续传）

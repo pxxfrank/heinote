@@ -1,10 +1,12 @@
-import { Check, ChevronRight, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
-import { memo, type CSSProperties, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { CalendarClock, Check, ChevronRight, Copy, GripVertical, ListTodo, MessageSquareText, Plus } from "lucide-react";
+import { memo, useState, type CSSProperties, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { rectOf } from "../../hooks/useAnchoredPosition";
+import { DueDatePopover } from "../../components/DueDatePopover";
 import { Select } from "../../components/Select";
 import { inlinePlainText } from "../../core/inline-content";
 import type { DescribeMention } from "../../core/inline-content";
+import { formatTodoDue, isTodoDueOverdue } from "../../core/todos";
 import type { Block, InlineContent } from "../../core/types";
 import { blockField } from "../../collaboration/protocol";
 import { blockRecordId } from "../../platform/record-ids";
@@ -16,6 +18,7 @@ import { InlineEditor } from "./InlineEditor";
 import { EmbedBlock, type EmbedActions } from "./EmbedBlock";
 import { FileBlock, type MediaActions, type UploadState } from "./MediaBlocks";
 import { SimpleTable, type TableActions } from "./SimpleTable";
+import "./todo-line.css";
 
 const BULLETS = ["•", "◦", "▪"];
 
@@ -118,6 +121,8 @@ export interface BlockActions extends MediaActions, TableActions, EmbedActions {
   dragOver(block: Block, event: DragEvent<HTMLDivElement>): void;
   drop(event: DragEvent<HTMLDivElement>): void;
   toggleCheck(block: Block): void;
+  /** A to-do line's due moment; null clears it. */
+  setDue?(block: Block, dueAt: string | null): void;
   /** A line that is nothing but a link: show what it links here, by its
    *  mark… */
   toggleLink(block: Block): void;
@@ -217,6 +222,8 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
   const { block, depth, index, lineMarks = 0, frames = 0, readOnly, canToggle = !readOnly, disableCollaboration = false, linkLine, actions } = props;
   const definition = blockDefinition(block.kind);
   const done = block.kind === "todo" && block.checked === true;
+  const [dueAnchor, setDueAnchor] = useState<AnchorRect | null>(null);
+  const dueOverdue = Boolean(block.due_at) && !done && isTodoDueOverdue(block.due_at);
   // Emptiness is a fact about the model, never about the DOM: a
   // contenteditable that has been typed into and cleared keeps a stray <br>.
   const empty = !inlinePlainText(block.content);
@@ -399,6 +406,49 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             {editable}
           </div>
         ) : definition.editable ? editable : null}
+
+        {block.kind === "todo" && actions.setDue ? (
+          <span className="block__todo-meta" contentEditable={false}>
+            {block.todo_id ? (
+              <span className="block__todo-synced" title="已同步到待办" aria-label="已同步到待办">
+                <ListTodo size={12} aria-hidden="true" />
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className={[
+                "block__todo-due",
+                block.due_at ? "has-due" : "",
+                dueOverdue ? "is-overdue" : "",
+              ].filter(Boolean).join(" ")}
+              aria-label={block.due_at ? `到期时间 ${formatTodoDue(block.due_at)}` : "设置到期时间"}
+              data-tooltip={block.due_at ? "到期时间" : "设置到期时间"}
+              disabled={readOnly}
+              onClick={(event) => {
+                event.stopPropagation();
+                setDueAnchor(rectOf(event.currentTarget));
+              }}
+            >
+              <CalendarClock size={12} aria-hidden="true" />
+              {block.due_at ? <span>{formatTodoDue(block.due_at)}</span> : null}
+            </button>
+            <DueDatePopover
+              open={Boolean(dueAnchor)}
+              anchor={dueAnchor}
+              group={`block-due-${block.id}`}
+              value={block.due_at ?? null}
+              onSave={(iso) => {
+                actions.setDue?.(block, iso);
+                setDueAnchor(null);
+              }}
+              onClear={() => {
+                actions.setDue?.(block, null);
+                setDueAnchor(null);
+              }}
+              onClose={() => setDueAnchor(null)}
+            />
+          </span>
+        ) : null}
 
         {props.quoteCount && props.quoteCount > 0 ? (
           <button

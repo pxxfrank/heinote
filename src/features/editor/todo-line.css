@@ -1,0 +1,75 @@
+/* The due moment and the todo link of a to-do line. */
+
+/* A to-do line's words take only what they need, so its date chip follows
+   them instead of being pushed to the far right of the column. */
+.block--todo > .block__content > .block__editable {
+  flex: 0 1 auto;
+}
+
+.block__todo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: 8px;
+  padding-top: calc((var(--read) * var(--lead) - 22px) / 2);
+}
+
+.block__todo-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast, 120ms) ease, background var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease;
+}
+
+.block:hover .block__todo-due,
+.block__todo-due:focus-visible,
+.block__todo-due.has-due {
+  opacity: 1;
+}
+
+.block__todo-due:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.block__todo-due.has-due {
+  border-color: var(--hairline);
+  background: var(--paper);
+  color: var(--ink-2);
+}
+
+.block__todo-due.is-overdue {
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--red);
+}
+
+.block__todo-due:disabled {
+  cursor: default;
+}
+
+.block__todo-synced {
+  display: inline-flex;
+  align-items: center;
+  color: var(--blue);
+  opacity: 0.85;
+}
+
+@media (hover: none) {
+  .block__todo-due {
+    opacity: 1;
+  }
+}

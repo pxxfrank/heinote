@@ -533,16 +533,19 @@ export class CollaborationStore {
         const blockSpec = schema.definition.collections.blocks;
 
         // 1. Delete removed blocks
+        const deletedBlockIds: string[] = [];
         for (const [recordId] of beforeBlocksById) {
           if (!afterBlocksById.has(recordId)) {
             this.store.db.prepare("DELETE FROM records WHERE scope=? AND collection='blocks' AND id=?").run(scope, recordId);
             const parsedId = parseBlockRecordId(recordId);
-            if (parsedId) { targets.add(parsedId.blockId); labels.add("删除了段落"); }
+            if (parsedId) { deletedBlockIds.push(parsedId.blockId); targets.add(parsedId.blockId); labels.add("删除了段落"); }
           }
         }
 
         // 2. Put added or modified blocks
         let anyBlockChanged = false;
+        const changedBlockIds = new Set<string>();
+        const unlinkedBlockIds: string[] = [];
         for (const [recordId, nextVal] of afterBlocksById) {
           const prevVal = beforeBlocksById.get(recordId);
           if (prevVal && isDeepStrictEqual(prevVal, nextVal)) continue;
@@ -552,6 +555,8 @@ export class CollaborationStore {
           this.store.put(scope, "blocks", recordId, valid);
           const parsedId = parseBlockRecordId(recordId);
           if (parsedId) {
+            if (prevVal?.todo_id !== undefined && nextVal.todo_id === undefined) unlinkedBlockIds.push(parsedId.blockId);
+            else changedBlockIds.add(parsedId.blockId);
             targets.add(parsedId.blockId);
             if (!prevVal) labels.add("新增了段落");
             else if (!isDeepStrictEqual(prevVal.table, nextVal.table)) labels.add("编辑了表格");
@@ -634,6 +639,18 @@ export class CollaborationStore {
           ops: appliedOps,
           orphaned,
         });
+
+        // A to-do line in a page keeps its todo in step. Done after
+        // the page's op event is recorded, so a reset it may cause (its todo
+        // gone, the link cleaned off the line) is what open editors receive.
+        if (changedBlockIds.size || deletedBlockIds.length || unlinkedBlockIds.length) {
+          this.store.syncTodosForBlocks(
+            scope,
+            sub.pageId,
+            { changed: [...changedBlockIds], deleted: deletedBlockIds, unlinked: unlinkedBlockIds },
+            actor,
+          );
+        }
       } else {
         // Pure no-op or all-orphaned batch: keep current seq unchanged and return orphaned text to client.
         results.push({

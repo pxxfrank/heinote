@@ -199,6 +199,9 @@ const saveTodoArgsSchema = z.object({
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
+  dueAt: z.string().min(10).max(64).nullable().optional(),
+  sourcePageId: z.string().min(1).max(256).optional(),
+  sourceBlockId: z.string().min(1).max(256).optional(),
 }).strict();
 
 const saveMemoArgsSchema = z.object({
@@ -776,7 +779,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "save_todo",
-    description: "新建个人空间极简待办（不传 todoId 时需提供 title、note 或 attachments），或更新已有待办（传 todoId）的标题、富文本/Markdown 备注、附件、关联页面、置顶、排序与完成状态/补录时间。",
+    description: "新建个人空间极简待办（不传 todoId 时需提供 title、note、attachments，或用 sourcePageId + sourceBlockId 指向文档/闪念里的待办行），或更新已有待办（传 todoId）的标题、富文本/Markdown 备注、附件、关联页面、置顶、排序、完成状态/补录时间与到期时间（dueAt）。与页面待办行链接的待办会与那一行双向同步。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
@@ -806,15 +809,25 @@ const TOOLS: ToolDefinition[] = [
           type: ["string", "null"],
           description: "可选：ISO 完成时间（用于补录历史完成时刻）；传 null 可撤回完成状态",
         },
+        dueAt: {
+          type: ["string", "null"],
+          description: "可选：ISO 到期时间；传 null 清除。与页面待办行链接时同步到那一行的 due_at",
+        },
+        sourcePageId: { type: "string", description: "可选：文档或闪念页面 ID；与 sourceBlockId 一起从该页的待办行创建并双向同步" },
+        sourceBlockId: { type: "string", description: "可选：来源页中的待办行（kind=todo 的块）ID" },
       },
     },
     execute(store, who, rawArgs) {
       const input = saveTodoArgsSchema.parse(rawArgs);
       if (input.todoId) {
         const { todoId, ...patch } = input;
+        // The source link is made when the todo is created, not moved by an update.
+        delete patch.sourcePageId;
+        delete patch.sourceBlockId;
         return updatePersonalTodo(store, who, todoId, patch);
       }
-      if ((!input.title || !input.title.trim()) && (!input.note || !input.note.trim()) && !input.attachments?.length) {
+      if ((!input.title || !input.title.trim()) && (!input.note || !input.note.trim()) && !input.attachments?.length
+        && (!input.sourcePageId || !input.sourceBlockId)) {
         fail(400, "新建待办必须提供 title、note 或 attachments。", "bad_request");
       }
       return createPersonalTodo(store, who, {
@@ -827,6 +840,9 @@ const TOOLS: ToolDefinition[] = [
         ...(input.linkedPageIds !== undefined ? { linkedPageIds: input.linkedPageIds } : {}),
         ...(input.completed !== undefined ? { completed: input.completed } : {}),
         ...(input.completedAt !== undefined ? { completedAt: input.completedAt } : {}),
+        ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
+        ...(input.sourcePageId !== undefined ? { sourcePageId: input.sourcePageId } : {}),
+        ...(input.sourceBlockId !== undefined ? { sourceBlockId: input.sourceBlockId } : {}),
       });
     },
   },

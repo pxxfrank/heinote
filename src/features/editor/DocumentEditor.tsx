@@ -31,7 +31,7 @@ import { extractOutline } from "../../core/outline";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatTodoCompletedSpan, formatTodoCreated } from "../../core/todos";
-import { listTodos, type TodoDto } from "../todos/todo-api";
+import { createTodo, listTodos, type TodoDto } from "../todos/todo-api";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
 import { useLinkSurface } from "../../app/link-surface";
@@ -281,7 +281,7 @@ type PageMenuProps = ComponentProps<typeof PageMenu>;
 /** What a row does, by name: each forwarded to the editor's handlers as
  *  they were drawn last (all but those with an answer of their own). */
 const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "writeTable">, true> = {
-  add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
+  add: true, dragOver: true, drop: true, toggleCheck: true, setDue: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
   openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
   pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
@@ -313,6 +313,10 @@ export interface StandaloneEditorOptions {
   autoFocus?: boolean;
   compact?: boolean;
   ariaLabel?: string;
+  /** The page a standalone editor really edits (a memo): its to-do lines can
+   *  then be synced to the maker's personal todos. Unset, syncing
+   *  is not offered — there is no page to name as the source. */
+  todoSourcePageId?: string;
   onBlurOutside?(): void;
   onShortcut?(event: ReactKeyboardEvent): boolean;
   onFollowLink?(pageId: string, full: boolean): void;
@@ -1830,6 +1834,24 @@ export function DocumentEditor({
     execute(transaction ? { ...transaction, focus: undefined } : null, undefined, options);
   }, [execute]);
 
+  /* A to-do line in a page or memo made into a personal todo. The
+     todo takes the line's words, tick and due moment; the server writes the
+     link back onto the line (a collaboration reset brings it here, while a
+     standalone memo editor has none and gets it written into its own tree). */
+  const todoSourcePageId = standalone ? standalone.todoSourcePageId : page.id;
+  const syncTodoFromBlock = useCallback(async (block: Block) => {
+    if (readOnly || !todoSourcePageId || block.kind !== "todo" || block.todo_id) return;
+    try {
+      const todo = await createTodo({ sourcePageId: todoSourcePageId, sourceBlockId: block.id });
+      if (standalone) {
+        execute(updateBlockFields(tree, block.id, { todo_id: todo.id, due_at: todo.dueAt ?? undefined }));
+      }
+      toast("已同步到待办", "success");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "同步到待办失败", "error");
+    }
+  }, [execute, readOnly, standalone, todoSourcePageId, toast, tree]);
+
   /* The editor as its parts read it — typing, keys, selected blocks' keys,
      pictures and files — and act through it. */
   const editor: Editor = {
@@ -3066,6 +3088,7 @@ export function DocumentEditor({
       dragOver: onDragOver,
       drop: onDrop,
       toggleCheck: (block) => execute(updateBlockFields(tree, block.id, { checked: !block.checked })),
+      setDue: (block, dueAt) => execute(updateBlockFields(tree, block.id, { due_at: dueAt ?? undefined })),
       openBacklinks: (pageId, anchor) => setBacklinksFor({ id: pageId, anchor }),
       toggleLink: (block) => setShown({ line: block.id, at: soleLinkOffset(block.content) }, !soleLink(block.content)?.expanded),
       openLinkMenu: (block, anchor) => setPageMenu({ from: "link", blockId: block.id, anchor }),
@@ -4014,6 +4037,30 @@ export function DocumentEditor({
             setBlockMenu(null);
             if (subOverlayOpenRef.current) mobileSurfaceActions.current.setSubOverlayOpen(false);
           }}
+          onSyncTodo={(() => {
+            if (readOnly || !todoSourcePageId || blockMenu.ids.length !== 1) return undefined;
+            const block = tree.by_id[blockMenu.ids[0]];
+            if (!block || block.kind !== "todo" || block.todo_id || ownerOf(block.id) !== page.id) return undefined;
+            return () => { void syncTodoFromBlock(block); };
+          })()}
+          onOpenTodo={(() => {
+            if (blockMenu.ids.length !== 1) return undefined;
+            const block = tree.by_id[blockMenu.ids[0]];
+            const todoId = block?.todo_id;
+            if (!todoId) return undefined;
+            return () => {
+              if (activeSpace?.knowledgeBase) switchSpace("personal");
+              setPreference("sidebar_view", "todos");
+              closePeek();
+              openTodo(todoId);
+            };
+          })()}
+          onUnlinkTodo={(() => {
+            if (readOnly || blockMenu.ids.length !== 1) return undefined;
+            const block = tree.by_id[blockMenu.ids[0]];
+            if (!block?.todo_id) return undefined;
+            return () => execute(updateBlockFields(tree, block.id, { todo_id: undefined }));
+          })()}
           onDelete={() => deleteSelected(blockMenu.ids)}
           onDuplicate={() => duplicateSelected(blockMenu.ids)}
           onTurnInto={(kind: BlockKind) => executeOnBlocks(convertBlocks(tree, blockMenu.ids, kind))}

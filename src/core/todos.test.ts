@@ -6,14 +6,18 @@ import {
   formatTodoCreated,
   formatTodoDayFull,
   formatTodoDayLabel,
+  formatTodoDue,
   formatTodoDuration,
   formatTodosDayMarkdown,
   isTodoColor,
+  isTodoDueOverdue,
   localDateKey,
   localTimeHHMM,
+  normalizeDueAt,
   normalizeLinkedPageIds,
   normalizeTodoColor,
   normalizeTodoColorLabels,
+  normalizeTodoId,
   stripInlineMentionFromContent,
   stripInlineMentionToken,
   TODO_COLORS,
@@ -38,6 +42,32 @@ describe("core/todos", () => {
     expect(localDateKey(iso, 0)).toBe("2026-12-01");
     expect(localTimeHHMM("not-a-date", TZ_UTC8)).toBe("");
     expect(localDateKey("", TZ_UTC8)).toBe("");
+  });
+
+  it("formats due moments like the rest of the day's chips", () => {
+    expect(formatTodoDue("2026-12-02T01:15:00.000Z", REF_NOW, TZ_UTC8)).toBe("今天 09:15");
+    expect(formatTodoDue("2026-12-03T01:15:00.000Z", REF_NOW, TZ_UTC8)).toBe("明天 09:15");
+    expect(formatTodoDue("2026-12-01T01:15:00.000Z", REF_NOW, TZ_UTC8)).toBe("昨天 09:15");
+    expect(formatTodoDue("2026-12-20T01:30:00.000Z", REF_NOW, TZ_UTC8)).toBe("12月20日 09:30");
+    expect(formatTodoDue("2027-01-05T01:30:00.000Z", REF_NOW, TZ_UTC8)).toBe("2027年1月5日 09:30");
+    expect(formatTodoDue("not-a-date", REF_NOW, TZ_UTC8)).toBe("not-a-date");
+
+    expect(normalizeDueAt("2026-12-20T09:30:00+08:00")).toBe("2026-12-20T01:30:00.000Z");
+    expect(normalizeDueAt("2026-12-20T01:30:00.000Z")).toBe("2026-12-20T01:30:00.000Z");
+    expect(normalizeDueAt("nope")).toBeUndefined();
+    expect(normalizeDueAt("")).toBeUndefined();
+    expect(normalizeDueAt(null)).toBeUndefined();
+    expect(normalizeTodoId(" todo_1 ")).toBe("todo_1");
+    expect(normalizeTodoId("")).toBeUndefined();
+    expect(normalizeTodoId(42)).toBeUndefined();
+  });
+
+  it("tells whether a due moment has passed", () => {
+    expect(isTodoDueOverdue("2026-12-02T08:59:00.000Z", REF_NOW)).toBe(true);
+    expect(isTodoDueOverdue("2026-12-02T09:00:00.000Z", REF_NOW)).toBe(false);
+    expect(isTodoDueOverdue("2026-12-02T09:01:00.000Z", REF_NOW)).toBe(false);
+    expect(isTodoDueOverdue(null, REF_NOW)).toBe(false);
+    expect(isTodoDueOverdue("not-a-date", REF_NOW)).toBe(false);
   });
 
   it("formats created timestamps with exact HH:mm for today, yesterday, same year, and prior year", () => {

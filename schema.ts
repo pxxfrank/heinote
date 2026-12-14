@@ -192,6 +192,11 @@ const paragraphFields = {
   parent_id: t.string().optional(),
   order: t.number(),
   checked: t.bool().optional(),
+  /** A to-do line's due moment, ISO 8601; omitted when it has none. */
+  due_at: t.string(64).optional(),
+  /** The personal todo this to-do line is also kept in step with; set only on
+   *  personal pages and memos, where one person's todos live. */
+  todo_id: t.string(256).optional(),
   language: t.string().optional(),
   color: t.choice(...CONTENT_COLORS).optional(),
   /** A callout's emoji, in place of the default 💡. */
@@ -352,6 +357,13 @@ export default schema({
         tags: t.list(t.string()).optional(),
         /** Completion timestamp (ISO 8601) for personal todo items; omitted when active. */
         completed_at: t.string().optional(),
+        /** The moment a to-do is due, ISO 8601; omitted when it has no date. */
+        due_at: t.string(64).optional(),
+        /** The document or memo a personal todo was made from — the page whose
+         *  to-do line it stays in step with. */
+        source_page_id: t.id().optional(),
+        /** That page's to-do line: the block it stays in step with. */
+        source_block_id: t.string(256).optional(),
         /** Ordered unique page IDs linked to a personal todo item. */
         linked_page_ids: t.list(t.string()).optional(),
         /** Manual sort order among active personal todo items. */

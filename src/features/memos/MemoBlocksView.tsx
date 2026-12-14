@@ -1,4 +1,4 @@
-import { FileText, ExternalLink } from "lucide-react";
+import { CalendarClock, FileText, ExternalLink, ListTodo } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { orderedBlocks, pageName } from "../../core/block-tree";
@@ -6,10 +6,12 @@ import { downloadFileName, fileCategory } from "../../core/files";
 import { inlinePlainText } from "../../core/inline-content";
 import { normalizeMemoTag } from "../../core/memos";
 import { tableCells, tableGrid } from "../../core/simple-table";
+import { formatTodoDue, isTodoDueOverdue } from "../../core/todos";
 import type { Block, BlockTree, InlineContent, InlineRun, NotePage, StoredFile } from "../../core/types";
 import { bulletFor, numberFor } from "../editor/BlockRow";
 import { codeHtml } from "../editor/code-highlight";
 import { MathView } from "../editor/math-render";
+import "../editor/todo-line.css";
 import { memoFileUrl } from "./memo-api";
 
 const TAG_TONES = ["blue", "green", "purple", "orange", "yellow", "pink", "gray"] as const;
@@ -353,6 +355,24 @@ function MemoBlockNode({
           <span className="block__callout-icon" aria-hidden="true">{block.icon || "💡"}</span>
         ) : null}
         {body}
+        {block.kind === "todo" ? (
+          <span className="block__todo-meta">
+            {block.todo_id ? (
+              <span className="block__todo-synced" title="已同步到待办" aria-label="已同步到待办">
+                <ListTodo size={12} aria-hidden="true" />
+              </span>
+            ) : null}
+            {block.due_at ? (
+              <span
+                className={`block__todo-due has-due ${!block.checked && isTodoDueOverdue(block.due_at) ? "is-overdue" : ""}`}
+                title={`到期时间 ${formatTodoDue(block.due_at)}`}
+              >
+                <CalendarClock size={12} aria-hidden="true" />
+                <span>{formatTodoDue(block.due_at)}</span>
+              </span>
+            ) : null}
+          </span>
+        ) : null}
       </div>
       {children.length ? (
         <div className="block__children">

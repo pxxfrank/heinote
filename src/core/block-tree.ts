@@ -19,7 +19,7 @@ import {
 } from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { normalizeSimpleTable } from "./simple-table";
-import { normalizeTodoColor } from "./todos";
+import { normalizeDueAt, normalizeTodoColor, normalizeTodoId } from "./todos";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
 
 export const BLOCK_ORDER_STEP = 1024;
@@ -56,6 +56,8 @@ export function createBlock(
     order: Number.isFinite(options.order) ? Number(options.order) : BLOCK_ORDER_STEP,
     content: normalizeInlineContent(options.content ?? []),
     ...(options.checked === undefined ? {} : { checked: options.checked }),
+    ...(normalizeDueAt(options.due_at) ? { due_at: normalizeDueAt(options.due_at) } : {}),
+    ...(normalizeTodoId(options.todo_id) ? { todo_id: normalizeTodoId(options.todo_id) } : {}),
     ...(options.language === undefined ? {} : { language: options.language }),
     ...(isContentColor(options.color) ? { color: options.color } : {}),
     ...(typeof options.icon === "string" && options.icon && options.icon.length <= 16 ? { icon: options.icon } : {}),
@@ -289,6 +291,8 @@ function normalizeStoredBlock(value: unknown): Block | null {
     order: candidate.order as number,
     content: Array.isArray(candidate.content) ? normalizeInlineContent(candidate.content) : [],
     ...(typeof candidate.checked === "boolean" ? { checked: candidate.checked } : {}),
+    ...(normalizeDueAt(candidate.due_at) ? { due_at: normalizeDueAt(candidate.due_at) } : {}),
+    ...(normalizeTodoId(candidate.todo_id) ? { todo_id: normalizeTodoId(candidate.todo_id) } : {}),
     ...(typeof candidate.language === "string" ? { language: candidate.language } : {}),
     ...(isContentColor(candidate.color) ? { color: candidate.color } : {}),
     ...(typeof candidate.icon === "string" ? { icon: candidate.icon } : {}),

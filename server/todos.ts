@@ -11,14 +11,23 @@ import { titleRuns } from "../src/core/title.ts";
 import {
   isTodoColor,
   localDateKey,
+  normalizeDueAt,
   normalizeLinkedPageIds,
   normalizeTodoColor,
   normalizeTodoColorLabels,
+  normalizeTodoId,
   TODO_COLOR_LABEL_MAX_LENGTH,
 } from "../src/core/todos.ts";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
+import { blockRecordId } from "../src/platform/record-ids.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
+import {
+  applyTodoToSourceBlock,
+  linkTodoToBlock,
+  todoTitleFromBlock,
+  unlinkBlockFromTodo,
+} from "./block-todos.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
@@ -42,6 +51,12 @@ export interface TodoDto {
   color: ColorName | null;
   linkedPageIds: string[];
   linkedPages: TodoLinkedPageDto[];
+  /** The moment it is due, or null. */
+  dueAt: string | null;
+  /** The page and to-do line it is also kept in step with, when made from one. */
+  sourcePageId: string | null;
+  sourceBlockId: string | null;
+  sourcePage: TodoLinkedPageDto | null;
   completed: boolean;
   completedAt: string | null;
   archived: boolean;
@@ -194,6 +209,23 @@ function createLinkedPageResolver(store: Store, who: Actor): (pageIds: readonly 
     return dto;
   };
   return (pageIds) => normalizeLinkedPageIds(pageIds).map(resolveOne);
+}
+
+/** The document or memo a todo was made from — unlike a linked page, a memo
+ *  is welcome here. */
+function resolveSourcePage(store: Store, who: Actor, pageId: string | null): TodoLinkedPageDto | null {
+  if (!pageId) return null;
+  const found = findAccessiblePage(store, who, pageId);
+  const deleted = { pageId, title: "已删除页面", icon: "", status: "deleted" } as const;
+  if (!found || found.record.kind === "todo" || found.record.purging) return deleted;
+  const trash = store.pageTrashState(found.scope, pageId);
+  if (trash.purging) return deleted;
+  return {
+    pageId,
+    title: titleOfRow(found.record) || "Untitled",
+    icon: typeof found.record.icon === "string" ? found.record.icon : "",
+    status: trash.archived ? "trashed" : "active",
+  };
 }
 
 function hasTodoTreeContent(tree: BlockTree): boolean {
@@ -449,6 +481,8 @@ function serializeTodo(
   tree: BlockTree,
   resolveLinked: (pageIds: readonly string[]) => TodoLinkedPageDto[],
   titleOf: (pageId: string) => string,
+  who: Actor,
+  store: Store,
 ): TodoDto {
   const linkedPageIds = normalizeLinkedPageIds(row.linked_page_ids);
   const completedAt = typeof row.completed_at === "string" && row.completed_at ? row.completed_at : null;
@@ -473,6 +507,10 @@ function serializeTodo(
     color: normalizeTodoColor(row.color),
     linkedPageIds,
     linkedPages: resolveLinked(linkedPageIds),
+    dueAt: normalizeDueAt(row.due_at) ?? null,
+    sourcePageId: typeof row.source_page_id === "string" && row.source_page_id ? row.source_page_id : null,
+    sourceBlockId: typeof row.source_block_id === "string" && row.source_block_id ? row.source_block_id : null,
+    sourcePage: resolveSourcePage(store, who, typeof row.source_page_id === "string" && row.source_page_id ? row.source_page_id : null),
     completed: Boolean(completedAt),
     completedAt,
     archived: Boolean(row.archived),
@@ -498,6 +536,11 @@ const createTodoSchema = z.object({
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
+  /** When the todo is due, ISO 8601; null clears it. */
+  dueAt: z.string().min(10).max(64).nullable().optional(),
+  /** The page and its to-do line this todo is made from. */
+  sourcePageId: z.string().min(1).max(256).optional(),
+  sourceBlockId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
   scope: z.string().min(1).max(256).optional(),
 }).strict();
@@ -514,6 +557,7 @@ const updateTodoSchema = z.object({
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
+  dueAt: z.string().min(10).max(64).nullable().optional(),
 }).strict();
 
 const updateTodoColorLabelsSchema = z.object({
@@ -661,7 +705,7 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
 
   const sliced = pool.slice(0, limit);
   const todos = sliced.map((row) =>
-    serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf),
+    serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf, who, store),
   );
   return { todos, counts, days, colorLabels: readTodoColorLabels(store, scope) };
 }
@@ -673,7 +717,7 @@ export function readPersonalTodo(store: Store, who: Actor, todoId: string): Todo
   const trees = loadBlockTreesByTodoIds(store, scope, [todoId]);
   const resolveLinked = createLinkedPageResolver(store, who);
   const titleOf = pageTitleResolver(store, who);
-  return serializeTodo(existing, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf);
+  return serializeTodo(existing, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf, who, store);
 }
 
 export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown): TodoDto {
@@ -694,23 +738,60 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
 
   return store.transaction(() => {
     const linkedPageIds = input.linkedPageIds?.length ? validateLinkedPageIds(store, who, input.linkedPageIds) : [];
+    // A todo made from a to-do line in a page: the line must live in the
+    // author's own space, in any page but a todo itself, and not be linked to
+    // another todo already.
+    let source: { pageId: string; blockId: string } | undefined;
+    if ((input.sourcePageId === undefined) !== (input.sourceBlockId === undefined)) {
+      fail(400, "来源页面与待办行须同时提供。", "bad_request");
+    }
+    if (input.sourcePageId && input.sourceBlockId) {
+      const found = findAccessiblePage(store, who, input.sourcePageId);
+      if (
+        !found || found.scope !== scope
+        || found.record.kind === "todo"
+        || found.record.purging || store.pageTrashState(found.scope, input.sourcePageId).archived
+      ) {
+        fail(400, "来源页面不可用。", "bad_request");
+      }
+      const block = store.record(scope, "blocks", blockRecordId(input.sourcePageId, input.sourceBlockId));
+      if (!block || block.kind !== "todo" || block.page !== input.sourcePageId) {
+        fail(400, "要同步的待办行不存在。", "bad_request");
+      }
+      if (normalizeTodoId(block.todo_id)) {
+        fail(409, "这段待办已同步到另一条待办。", "conflict");
+      }
+      source = { pageId: input.sourcePageId, blockId: input.sourceBlockId };
+      if (found.record.kind !== "memo" && !linkedPageIds.includes(source.pageId)) {
+        linkedPageIds.push(source.pageId);
+      }
+    }
+    const line = source ? store.record(scope, "blocks", blockRecordId(source.pageId, source.blockId)) : undefined;
+    const fromLine = source ? todoTitleFromBlock(store, scope, source.pageId, source.blockId) : null;
+    const lineTitle = fromLine && inlinePlainText(fromLine).trim() ? trimTitleContent(fromLine) : [];
     const detailTree = input.blockTree !== undefined
       ? appendAttachmentsToTree(store, who, scope, validateTodoBlockTree(store, who, scope, input.blockTree), input.attachments)
       : buildTodoDetailTree(store, who, scope, (input.note ?? "").trimEnd(), input.attachments);
     const parsedTitleRuns = normalizeTodoTitleInput(input);
     const hasDetail = hasTodoTreeContent(detailTree);
-    if (!parsedTitleRuns.length && !hasDetail) {
+    if (!parsedTitleRuns.length && !hasDetail && !lineTitle.length) {
       fail(400, "请输入待办内容。", "bad_request");
     }
     const finalTitleContent = parsedTitleRuns.length
       ? parsedTitleRuns
-      : fallbackTitleForTodo(detailTree, attachmentsFromTree(detailTree), titleOf);
+      : lineTitle.length
+        ? lineTitle
+        : fallbackTitleForTodo(detailTree, attachmentsFromTree(detailTree), titleOf);
     const finalTitle = inlinePlainText(finalTitleContent);
 
     const nowIso = currentTime();
     let completedAt: string | undefined;
     if (typeof input.completedAt === "string") completedAt = parseIsoTimestamp(input.completedAt);
     else if (input.completed === true) completedAt = nowIso;
+    else if (input.completed !== false && line?.checked === true) completedAt = nowIso;
+    const dueAt = input.dueAt === null
+      ? undefined
+      : typeof input.dueAt === "string" ? parseIsoTimestamp(input.dueAt) : normalizeDueAt(line?.due_at);
 
     let order = input.order;
     if (order === undefined) {
@@ -732,11 +813,17 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
     if (input.pinned) page.pinned = true;
     if (linkedPageIds.length) page.linked_page_ids = linkedPageIds;
     if (completedAt) page.completed_at = completedAt;
+    if (dueAt) page.due_at = dueAt;
+    if (source) {
+      page.source_page_id = source.pageId;
+      page.source_block_id = source.blockId;
+    }
 
     store.savePage(scope, page, who, "创建了待办");
     const savedRow = store.record(scope, "pages", todoId)!;
+    if (source) linkTodoToBlock(store, who, { pageId: source.pageId, blockId: source.blockId, todo: savedRow });
     recordTokenEvent(store.db, who.tokenId, { action: "create", pageId: todoId, pageTitle: finalTitle });
-    return serializeTodo(savedRow, detailTree, resolveLinked, titleOf);
+    return serializeTodo(savedRow, detailTree, resolveLinked, titleOf, who, store);
   });
 }
 
@@ -755,6 +842,7 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
     && input.linkedPageIds === undefined
     && input.completed === undefined
     && input.completedAt === undefined
+    && input.dueAt === undefined
   ) {
     fail(400, "没有要修改的内容。", "bad_request");
   }
@@ -843,13 +931,28 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
     if (nextCompletedAt) page.completed_at = nextCompletedAt;
     else delete page.completed_at;
 
+    if (input.dueAt !== undefined) {
+      const due = input.dueAt === null ? undefined : parseIsoTimestamp(input.dueAt);
+      if (due) page.due_at = due;
+      else delete page.due_at;
+    }
+
     page.updated_at = nowIso;
     page.updated_by = asAuthor(who);
 
     store.savePage(scope, page, who, "更新了待办");
-    const savedRow = store.record(scope, "pages", todoId)!;
+    let savedRow = store.record(scope, "pages", todoId)!;
+    // The page's to-do line reads the todo's name, tick and due moment back.
+    // A line that is gone leaves the todo standing on its own.
+    if (applyTodoToSourceBlock(store, who, savedRow) === "missing") {
+      const cleared = { ...savedRow };
+      delete cleared.source_page_id;
+      delete cleared.source_block_id;
+      store.put(scope, "pages", todoId, cleared);
+      savedRow = cleared;
+    }
     recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: todoId, pageTitle: nextTitle });
-    return serializeTodo(savedRow, nextTree, resolveLinked, titleOf);
+    return serializeTodo(savedRow, nextTree, resolveLinked, titleOf, who, store);
   });
 }
 
@@ -863,6 +966,10 @@ export function trashPersonalTodo(
   return store.transaction(() => {
     const existing = store.record(scope, "pages", todoId);
     if (!existing || existing.kind !== "todo" || existing.purging) fail(404, "待办不存在。", "not_found");
+    // A todo going away takes its link off the page's to-do line; the line stays.
+    const sourcePageId = normalizeTodoId(existing.source_page_id);
+    const sourceBlockId = normalizeTodoId(existing.source_block_id);
+    if (sourcePageId && sourceBlockId) unlinkBlockFromTodo(store, scope, sourcePageId, sourceBlockId, todoId);
     if (permanent) {
       if (!existing.archived) fail(400, "请先移入回收站再彻底删除。", "bad_request");
       store.applyBatch(who, [{
@@ -875,8 +982,17 @@ export function trashPersonalTodo(
       return { ok: true, id: todoId, deleted: true };
     }
     if (!existing.archived) {
-      store.put(scope, "pages", todoId, { ...existing, archived: true, archived_at: currentTime() });
+      const next: Row = { ...existing, archived: true, archived_at: currentTime() };
+      delete next.source_page_id;
+      delete next.source_block_id;
+      store.put(scope, "pages", todoId, next);
       recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: todoId, pageTitle: titleOfRow(existing) || "待办移入回收站" });
+    } else if (sourcePageId || sourceBlockId) {
+      // The line's link is off already; let go of the stale source too.
+      const next: Row = { ...existing };
+      delete next.source_page_id;
+      delete next.source_block_id;
+      store.put(scope, "pages", todoId, next);
     }
     return { ok: true, id: todoId, archived: true };
   });
@@ -898,7 +1014,7 @@ export function restorePersonalTodo(store: Store, who: Actor, todoId: string): T
 
     const trees = loadBlockTreesByTodoIds(store, scope, [todoId]);
     recordTokenEvent(store.db, who.tokenId, { action: "restore", pageId: todoId, pageTitle: titleOfRow(nextRow) || "恢复待办" });
-    return serializeTodo(nextRow, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf);
+    return serializeTodo(nextRow, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf, who, store);
   });
 }
 

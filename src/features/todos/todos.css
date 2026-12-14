@@ -1501,3 +1501,64 @@
     padding: 2px 4px 10px 24px;
   }
 }
+
+/* Due moment of a todo: like the to-do line's own, quiet until it
+   has a date or the row is under the pointer. */
+.todo-row__due {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.todo-row:hover .todo-row__due,
+.todo-row__due:focus-visible,
+.todo-row__due.has-due {
+  opacity: 1;
+}
+
+.todo-row__due:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.todo-row__due.has-due {
+  border-color: var(--hairline);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-row__due.is-overdue {
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--red);
+}
+
+/* A todo made from a page's to-do line names that page. */
+.todo-chip--source {
+  background: transparent;
+  border: 1px solid var(--hairline);
+}
+
+.todo-chip--source .todo-chip__open {
+  gap: 4px;
+}
+
+@media (hover: none) {
+  .todo-row__due {
+    opacity: 1;
+  }
+}

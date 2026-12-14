@@ -40,6 +40,32 @@ export function normalizeTodoColor(raw: unknown): ColorName | null {
   return isTodoColor(raw) ? raw : null;
 }
 
+/** A to-do's due moment, as it is kept: a valid ISO instant, or nothing.
+ *  A block's `due_at` and a todo's are the same value, so a page's to-do line
+ *  and the todo list read the same date. */
+export function normalizeDueAt(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const ms = Date.parse(raw.trim());
+  if (!Number.isFinite(ms)) return undefined;
+  return new Date(ms).toISOString();
+}
+
+/** The personal todo a page's to-do line stays in step with, as it
+ *  is kept: a record id, or nothing. */
+export function normalizeTodoId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256) return undefined;
+  return trimmed;
+}
+
+/** Whether a due moment has passed: true before its hour, false from it on. */
+export function isTodoDueOverdue(iso: string | null | undefined, now: Date = new Date()): boolean {
+  if (!iso) return false;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms < now.getTime();
+}
+
 export function normalizeTodoColorLabels(raw: unknown): Partial<Record<ColorName, string>> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Partial<Record<ColorName, string>> = {};
@@ -163,8 +189,23 @@ export function formatTodoCreated(iso: string, now: Date = new Date(), tzOffsetM
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${hm}`;
 }
 
-/** Format the created -> completed span with exact HH:mm precision. */
-export function formatTodoCompletedSpan(
+/** Format a due moment for a chip: `今天 14:30`, `明天 09:00`, `12月20日 10:00`,
+ *  or the year too when it is another one. */
+export function formatTodoDue(iso: string, now: Date = new Date(), tzOffsetMinutes?: number): string {
+  const parts = isoParts(iso, tzOffsetMinutes);
+  if (!parts) return iso;
+  const nowParts = dateToParts(now, tzOffsetMinutes);
+  const todayKey = partsToDateKey(nowParts);
+  const key = partsToDateKey(parts);
+  const hm = `${pad2(parts.hours)}:${pad2(parts.minutes)}`;
+  if (key === todayKey) return `今天 ${hm}`;
+  if (key === shiftCalendarDay(todayKey, 1)) return `明天 ${hm}`;
+  if (key === shiftCalendarDay(todayKey, -1)) return `昨天 ${hm}`;
+  if (parts.year === nowParts.year) return `${parts.month}月${parts.day}日 ${hm}`;
+  return `${parts.year}年${parts.month}月${parts.day}日 ${hm}`;
+}
+
+/** Format the created -> completed span with exact HH:mm precision. */export function formatTodoCompletedSpan(
   createdIso: string,
   completedIso: string,
   now: Date = new Date(),

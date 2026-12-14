@@ -12,6 +12,7 @@ import { historyParts, versionOfParts } from "../src/platform/history-record.ts"
 import { blockRecordId, eventId, parseBlockRecordId, parseHistoryId } from "../src/platform/record-ids.ts";
 import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole, StoredFile } from "../src/core/types.ts";
 import { CollaborationStore } from "./collaboration.ts";
+import { syncTodosForBlocks as syncBlockTodos } from "./block-todos.ts";
 import { FileStore } from "./files.ts";
 import { AvatarStore } from "./avatars.ts";
 import { KnowledgeBases } from "./knowledge-bases.ts";
@@ -798,6 +799,8 @@ export class Store {
       const touchedPinnedVersionPages = new Map<string, Set<string>>();
       // Track raw page/block writes so non-OT mutations broadcast reset/removed (UC-60 H2).
       const rawPages = new Map<string, { scope: string; pageId: string; action: "created" | "updated" | "deleted" }>();
+      // Raw block writes that may move a to-do line: its todo is kept in step.
+      const rawTodoTouches = new Map<string, { scope: string; pageId: string; changed: Set<string>; deleted: Set<string> }>();
       const markRawPage = (scope: string, pageId: string, action: "created" | "updated" | "deleted") => {
         if (!pageId) return;
         const key = documentKey({ scope, pageId });
@@ -809,6 +812,17 @@ export class Store {
 
       for (const write of requested) {
         const scope = scopeFor(write.scope);
+        const blockTarget = write.collection === "blocks" ? parseBlockRecordId(write.id) : null;
+        if (blockTarget) {
+          const key = `${scope}${blockTarget.pageId}`;
+          let entry = rawTodoTouches.get(key);
+          if (!entry) {
+            entry = { scope, pageId: blockTarget.pageId, changed: new Set(), deleted: new Set() };
+            rawTodoTouches.set(key, entry);
+          }
+          if (write.action === "delete") entry.deleted.add(blockTarget.blockId);
+          else entry.changed.add(blockTarget.blockId);
+        }
         if (scope !== `user:${actor.user.id}` && write.collection === "workspace_settings") fail(403, "设置仅属于个人。");
         let current: Row | undefined;
         let fastInserted = false;
@@ -980,6 +994,14 @@ export class Store {
       // Notify collaboration layer of non-OT raw writes (skipping bulk import creations).
       for (const entry of rawPages.values()) {
         this.collaboration.handleRawPageMutation(entry.scope, entry.pageId, entry.action);
+      }
+      for (const entry of rawTodoTouches.values()) {
+        this.syncTodosForBlocks(
+          entry.scope,
+          entry.pageId,
+          { changed: [...entry.changed], deleted: [...entry.deleted] },
+          actor,
+        );
       }
 
       if (requested.length) {
@@ -1281,6 +1303,16 @@ export class Store {
     const trashed = this.pageTrashState(scope, pageId).archived;
     return { id: page.id, title: page.title, text, revision, scope, page, trashed, collaboration: { scope: collaboration.scope, pageId, generation: collaboration.generation, epoch: collaboration.epoch, seq: collaboration.seq, revision } };
   }
+  /** Keep the personal todos of these to-do lines in step with them. */
+  syncTodosForBlocks(
+    scope: string,
+    pageId: string,
+    changes: { changed?: readonly string[]; deleted?: readonly string[]; unlinked?: readonly string[] },
+    actor: Actor,
+  ): void {
+    syncBlockTodos(this, scope, pageId, changes, actor);
+  }
+
   savePage(scope: string, page: LoadedNotePage, who?: Actor, label = "修改了页面"): void {
     let priorRow: Row | null = null;
     let savedRow: Row | null = null;
@@ -1302,6 +1334,7 @@ export class Store {
       const { block_tree, title, title_content, parent_id, ...fields } = page;
       savedRow = { ...fields, title_content: title_content ?? [{ text: title }], ...(parent_id ? { parent_id } : {}) };
       this.put(scope, "pages", page.id, savedRow);
+      const previousBlocks = new Map(this.blocksOf(scope, page.id).map((row) => [row.id, row.value]));
       for (const row of this.blocksOf(scope, page.id)) this.stmt("DELETE FROM records WHERE scope=? AND collection='blocks' AND id=?").run(scope, row.id);
       const putBlocks = new Map<string, Row>();
       for (const block of Object.values(block_tree.by_id)) {
@@ -1329,6 +1362,32 @@ export class Store {
           putBlocks,
           putVersions: new Map(),
         });
+      }
+      // A to-do line saved in a page or memo keeps its todo in step.
+      if (who && (page.kind === "document" || page.kind === "memo")) {
+        const withoutStamp = (row: Row): Row => {
+          const { edited_at: _at, edited_by: _by, ...rest } = row;
+          return rest;
+        };
+        const changedBlocks: string[] = [];
+        const unlinkedBlocks: string[] = [];
+        const deletedBlocks: string[] = [];
+        for (const [recordId, value] of putBlocks) {
+          const previous = previousBlocks.get(recordId);
+          if (previous && isDeepStrictEqual(withoutStamp(previous), withoutStamp(value))) continue;
+          const parsed = parseBlockRecordId(recordId);
+          if (!parsed) continue;
+          if (previous?.todo_id !== undefined && value.todo_id === undefined) unlinkedBlocks.push(parsed.blockId);
+          else changedBlocks.push(parsed.blockId);
+        }
+        for (const recordId of previousBlocks.keys()) {
+          if (putBlocks.has(recordId)) continue;
+          const parsed = parseBlockRecordId(recordId);
+          if (parsed) deletedBlocks.push(parsed.blockId);
+        }
+        if (changedBlocks.length || deletedBlocks.length || unlinkedBlocks.length) {
+          this.syncTodosForBlocks(scope, page.id, { changed: changedBlocks, deleted: deletedBlocks, unlinked: unlinkedBlocks }, who);
+        }
       }
     });
     if (who && this.onPageMutation && savedRow) {

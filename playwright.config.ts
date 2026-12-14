@@ -67,6 +67,7 @@ const FUNCTIONAL_SPECS = [
   "embed-browser.test.ts",
   "mcp-oauth-browser.test.ts",
   "pinned-versions-browser.test.ts",
+  "todo-line-sync-browser.test.ts",
 ];
 
 const PERF_SPECS = [

@@ -21,6 +21,12 @@ export interface TodoDto {
   color: ColorName | null;
   linkedPageIds: string[];
   linkedPages: TodoLinkedPageDto[];
+  /** When the todo is due, or null. */
+  dueAt: string | null;
+  /** The page and to-do line it is kept in step with, when made from one. */
+  sourcePageId: string | null;
+  sourceBlockId: string | null;
+  sourcePage: TodoLinkedPageDto | null;
   completed: boolean;
   completedAt: string | null;
   archived: boolean;
@@ -97,6 +103,9 @@ export function createTodo(input: {
   linkedPageIds?: string[];
   completed?: boolean;
   completedAt?: string | null;
+  dueAt?: string | null;
+  sourcePageId?: string;
+  sourceBlockId?: string;
 }): Promise<TodoDto> {
   return request<TodoDto>("/api/v1/todos", {
     method: "POST",
@@ -118,6 +127,7 @@ export function updateTodo(
     linkedPageIds?: string[];
     completed?: boolean;
     completedAt?: string | null;
+    dueAt?: string | null;
   },
 ): Promise<TodoDto> {
   return request<TodoDto>(`/api/v1/todos/${encodeURIComponent(todoId)}`, {
