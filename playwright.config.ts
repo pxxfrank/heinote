@@ -70,6 +70,7 @@ const FUNCTIONAL_SPECS = [
   "todo-line-sync-browser.test.ts",
   "todo-project-quadrant-browser.test.ts",
   "checklist-browser.test.ts",
+  "commit-flicker-browser.test.ts",
 ];
 
 const PERF_SPECS = [

@@ -2278,11 +2278,18 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   };
 
   const handleSaveTitle = async (todo: TodoDto, nextTitleContent: InlineContent) => {
+    // The row leaves edit mode as soon as this is called, so show the words it
+    // was given straight away; waiting for the PATCH would put the old title
+    // (the character just deleted, say) back on screen for a frame.
+    setTodos((cur) => cur.map((item) => (item.id === todo.id
+      ? { ...item, title: inlinePlainText(nextTitleContent).trim(), titleContent: nextTitleContent }
+      : item)));
     try {
       const updated = await updateTodo(todo.id, { titleContent: nextTitleContent });
       setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
       bumpTodoRefresh();
     } catch (error) {
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? todo : item)));
       toast(error instanceof Error ? error.message : "保存标题失败", "error");
     }
   };

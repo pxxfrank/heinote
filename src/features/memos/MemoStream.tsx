@@ -605,12 +605,18 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       return;
     }
     savingMemoIdRef.current = current.memo.id;
+    // The card leaves edit mode now; show the tree it was handed until the
+    // save answers, so the just-deleted words do not flash back in.
+    setMemos((prev) => prev.map((item) => (item.id === current.memo.id
+      ? { ...item, blockTree: current.tree }
+      : item)));
     setEditingMemo((curr) => (curr?.memo.id === current.memo.id ? null : curr));
     try {
       const updated = await updateMemo(current.memo.id, { blockTree: current.tree }) as MemoDto;
       setMemos((prev) => prev.map((item) => (item.id === current.memo.id ? updated : item)));
       bumpMemoRefresh();
     } catch (reason) {
+      setMemos((prev) => prev.map((item) => (item.id === current.memo.id ? current.memo : item)));
       toast(reason instanceof Error ? reason.message : "保存修改失败。", "error");
     } finally {
       if (savingMemoIdRef.current === current.memo.id) savingMemoIdRef.current = null;
@@ -733,6 +739,12 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       return;
     }
     savingCommentIdRef.current = current.comment.id;
+    // Same as a memo edit: keep the new comment body on screen while the PATCH
+    // is in flight instead of flashing the old words back.
+    setMemos((prev) => prev.map((item) => (item.id === current.memoId ? {
+      ...item,
+      comments: item.comments.map((c) => (c.id === current.comment.id ? { ...c, blockTree: current.tree } : c)),
+    } : item)));
     setEditingComment((curr) => (curr?.comment.id === current.comment.id ? null : curr));
     try {
       const updated = await updateMemo(current.comment.id, { blockTree: current.tree }) as MemoCommentDto;
@@ -742,6 +754,10 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       } : item)));
       bumpMemoRefresh();
     } catch (reason) {
+      setMemos((prev) => prev.map((item) => (item.id === current.memoId ? {
+        ...item,
+        comments: item.comments.map((c) => (c.id === current.comment.id ? current.comment : c)),
+      } : item)));
       toast(reason instanceof Error ? reason.message : "更新批注失败。", "error");
     } finally {
       if (savingCommentIdRef.current === current.comment.id) savingCommentIdRef.current = null;
