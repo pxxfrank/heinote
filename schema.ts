@@ -204,6 +204,10 @@ const paragraphFields = {
   /** A to-do line whose link to the todo list was taken off by hand: its
    *  edits do not make a new todo for it again. */
   todo_unlinked: t.bool().optional(),
+  /** A to-do line kept inside a simple table cell: its row and column ids,
+   *  as `rowId:columnId`. It is a child of the table block, drawn in that
+   *  cell rather than as a row of its own. */
+  table_cell: t.string(140).optional(),
   language: t.string().optional(),
   color: t.choice(...CONTENT_COLORS).optional(),
   /** A callout's emoji, in place of the default 💡. */

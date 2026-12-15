@@ -325,6 +325,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
   {"type":"insert_text","blockId":"<块ID>","index":"end","text":"`code` *斜体*","format":"markdown"},
   {"type":"format_text","blockId":"<块ID>","index":0,"length":4,"marks":{"bold":true}},
   {"type":"insert_block","text":"新段落","afterId":"<块ID>","kind":"text"},
+  {"type":"insert_block","text":"表内待办","kind":"todo","parentId":"<表格块ID>","tableCell":"<行ID>:<列ID>"},
   {"type":"insert_blocks","markdown":"# 标题\n\n- 列表\n\n| a | b |\n| --- | --- |\n| 1 | 2 |"},
   {"type":"delete_block","blockId":"<块ID>"},
   {"type":"move_block","blockId":"<块ID>","order":1024},
@@ -343,7 +344,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 无法直接被服务端读取。需要手动指定位置插图时，也可先 `heinote upload pic.png --page <页ID>`
 再用 `insert_image` / `insert_block` 携带 `StoredFile`。
 
-`insert_block` 除 `text`/`afterId`/`kind`/`format`/`file` 外，在画布页也可传 `id`/`parentId`/`color`/`embed`/`frame`/`shape`/`edge`/`ink`；修改画布块几何位置或属性用 `update_block`（传 `blockId` 与 `frame`/`color`/`shape`/`edge`/`ink`）。未知字段（如把 `index` 写进 `insert_block`）会被拒（400）。
+`insert_block` 除 `text`/`afterId`/`kind`/`format`/`file` 外，在画布页也可传 `id`/`parentId`/`color`/`embed`/`frame`/`shape`/`edge`/`ink`；在简单表格的单元格里插入待办行时传 `kind: "todo"`、`parentId`（表格块 ID）和 `tableCell`（`<行ID>:<列ID>`）。修改画布块几何位置或属性用 `update_block`（传 `blockId` 与 `frame`/`color`/`shape`/`edge`/`ink`）。未知字段（如把 `index` 写进 `insert_block`）会被拒（400）。
 
 ### 嵌入块的形状与摆放
 

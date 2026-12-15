@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Plus,
+  SquareCheck,
   Ungroup,
   X,
 } from "lucide-react";
@@ -281,6 +282,15 @@ export function MobileEditBar() {
                   onClick={() => surface.splitCell?.()}
                 >
                   <Ungroup size={17} />
+                </button>
+                <button
+                  type="button"
+                  className="mobile-edit-bar__btn"
+                  aria-label="插入待办列表"
+                  disabled={!surface.canInsertCellTodo}
+                  onClick={() => surface.insertCellTodo?.()}
+                >
+                  <SquareCheck size={17} />
                 </button>
                 <button
                   type="button"

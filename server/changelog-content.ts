@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.128",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "feature",
+        "text": "简单表格的单元格支持插入待办列表：可逐条勾选、设置截止时间，自动同步到个人待办并汇总到文档顶部待办清单；支持回车新增、删除条目、整行/整列删除时清理待办并支持撤销，含待办的单元格不会被合并吞掉。"
+      },
+      {
+        "category": "improvement",
+        "text": "表格单元格待办按行列阅读顺序进入文档待办清单，并在闪念、公开分享与 HTML/PDF 导出中显示；Markdown 导出会把它保留在对应单元格内。Agent 可通过 insert_block 的 tableCell 参数在表格单元格创建待办行。"
+      }
+    ]
+  },
+  {
     "version": "0.1.127",
     "date": "2026-12-15",
     "items": [

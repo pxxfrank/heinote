@@ -4,6 +4,7 @@ import { type DescribeMention, dateLabel, inlinePlainText, inlineReadable } from
 import { tableGrid, tableToMarkdown } from "./simple-table";
 import type { Block, BlockTree, InlineContent, InlineMarks, StoredFile } from "./types";
 import { layout } from "./block-layout";
+import { orderedBlocks } from "./block-tree";
 
 /* A page as Markdown outside HeiNote — copied to the clipboard, or written
    into an export archive (server/export.ts). Outside HeiNote a mention is its
@@ -59,7 +60,7 @@ export function inlineContentToMarkdown(content: InlineContent, describe: Descri
 }
 
 /** One line as Markdown; `number`, a numbered line's place in its list. */
-function markdownLine(block: Block, number: number, describe: DescribeMention, href: FileHref): string {
+function markdownLine(block: Block, number: number, describe: DescribeMention, href: FileHref, tree?: BlockTree): string {
   const text = inlineContentToMarkdown(block.content, describe, href);
   switch (block.kind) {
     case "heading1": return `# ${text}`;
@@ -73,7 +74,31 @@ function markdownLine(block: Block, number: number, describe: DescribeMention, h
     // Every line of a quote is quoted.
     case "quote": return text.split("\n").map((line) => `> ${line}`).join("\n");
     case "divider": return "---";
-    case "table": return tableToMarkdown(tableGrid(block.table), (content) => inlineContentToMarkdown(content, describe, href));
+    case "table": {
+      const grid = tableGrid(block.table);
+      if (tree) {
+        const byCell = new Map<string, Block[]>();
+        for (const child of orderedBlocks(tree, block.id)) {
+          if (child.kind !== "todo" || !child.table_cell) continue;
+          const list = byCell.get(child.table_cell) ?? [];
+          list.push(child);
+          byCell.set(child.table_cell, list);
+        }
+        for (const row of grid.rows) {
+          for (const column of grid.columns) {
+            const todos = byCell.get(`${row.id}:${column.id}`);
+            if (!todos?.length) continue;
+            const runs = [...(row.cells[column.id] ?? [])];
+            for (const todo of todos) {
+              runs.push({ text: `\n- [${todo.checked ? "x" : " "}] ` });
+              runs.push(...todo.content);
+            }
+            row.cells[column.id] = runs;
+          }
+        }
+      }
+      return tableToMarkdown(grid, (content) => inlineContentToMarkdown(content, describe, href));
+    }
     case "code": return `\`\`\`${block.language ?? ""}\n${inlinePlainText(block.content)}\n\`\`\``;
     case "equation": return `$$\n${inlinePlainText(block.content)}\n$$`;
     // The bytes stay in HeiNote; outside it a file is its name.
@@ -147,7 +172,7 @@ export function blockTreeToMarkdown(source: BlockTree, titleOf: (pageId: string)
   // reads as its words inside the fence.
   const readable = readableTree(source, titleOf);
   return layout(source).rows
-    .map(({ block, depth, index }) => `${"  ".repeat(depth)}${markdownLine(block.kind === "code" ? readable.by_id[block.id] ?? block : block, index, describe, href)}`)
+    .map(({ block, depth, index }) => `${"  ".repeat(depth)}${markdownLine(block.kind === "code" ? readable.by_id[block.id] ?? block : block, index, describe, href, source)}`)
     .join("\n");
 }
 
@@ -198,7 +223,7 @@ export function canvasTreeToMarkdown(
           sectionBlocks.push(shapePrefix ? text.split("\n").map((line) => `> ${line}`).join("\n") : text);
         }
       } else {
-        const line = markdownLine(node, 1, describe, href).trim();
+        const line = markdownLine(node, 1, describe, href, source).trim();
         if (line) sectionBlocks.push(line);
       }
     }

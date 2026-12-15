@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createBlock } from "./block-tree";
 import { extractChecklist } from "./checklist";
+import { newSimpleTable, tableGrid } from "./simple-table";
 import type { BlockTree } from "./types";
 
 function treeOf(...blocks: ReturnType<typeof createBlock>[]): BlockTree {
@@ -55,5 +56,39 @@ describe("core/checklist", () => {
   it("is empty for a missing tree or a page with no to-do lines", () => {
     expect(extractChecklist(null)).toEqual([]);
     expect(extractChecklist(treeOf(createBlock("p", "text", { content: [{ text: "只有正文" }] })))).toEqual([]);
+  });
+
+  it("reads a table cell's to-do lines in row-and-column order", () => {
+    let sequence = 0;
+    const table = createBlock("table", "table", {
+      table: newSimpleTable(2, 2, (kind) => `${kind}-${++sequence}`),
+    });
+    const grid = tableGrid(table.table!);
+    const firstRow = grid.rows[0].id;
+    const secondRow = grid.rows[1].id;
+    const firstColumn = grid.columns[0].id;
+    const secondColumn = grid.columns[1].id;
+    const tree = treeOf(
+      table,
+      createBlock("z1", "todo", {
+        parent_id: table.id,
+        order: 1,
+        content: [{ text: "右上" }],
+        table_cell: `${firstRow}:${secondColumn}`,
+      }),
+      createBlock("z2", "todo", {
+        parent_id: table.id,
+        order: 2,
+        content: [{ text: "右上二" }],
+        table_cell: `${firstRow}:${secondColumn}`,
+      }),
+      createBlock("a1", "todo", {
+        parent_id: table.id,
+        order: 1,
+        content: [{ text: "左下" }],
+        table_cell: `${secondRow}:${firstColumn}`,
+      }),
+    );
+    expect(extractChecklist(tree).map((item) => item.text)).toEqual(["右上", "右上二", "左下"]);
   });
 });

@@ -71,6 +71,7 @@ const FUNCTIONAL_SPECS = [
   "todo-project-quadrant-browser.test.ts",
   "checklist-browser.test.ts",
   "commit-flicker-browser.test.ts",
+  "table-todos-browser.test.ts",
 ];
 
 const PERF_SPECS = [

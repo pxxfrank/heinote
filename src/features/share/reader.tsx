@@ -5,6 +5,7 @@ import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
 import { denormalizeStrokePoints, strokeToSvgPath } from "../../core/canvas";
 import { downloadFileName, fileCategory, filePreviewKind, formatFileSize } from "../../core/files";
 import { alignOf, CELL_FILLS, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
+import { formatTodoDue, isTodoDueOverdue } from "../../core/todos";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { FileCategoryIcon } from "../editor/FileIcon";
 import { pageIcon } from "../editor/page-decoration";
@@ -180,7 +181,21 @@ export function ReaderCode({ source, language }: { source: string; language?: st
   return <pre><code dangerouslySetInnerHTML={{ __html: codeHtml(source, language) }} /></pre>;
 }
 
-function BlockBody({ block, context }: { block: Block; context: ReaderContext }) {
+/** The to-do lines a simple table keeps in its cells, by `rowId:columnId`. */
+function tableCellTodos(tree: BlockTree, tableId: string): Record<string, Block[]> {
+  const out: Record<string, Block[]> = {};
+  for (const child of orderedBlocks(tree, tableId)) {
+    if (child.kind !== "todo" || !child.table_cell) continue;
+    (out[child.table_cell] ??= []).push(child);
+  }
+  return out;
+}
+
+function BlockBody({ block, context, tableTodos }: {
+  block: Block;
+  context: ReaderContext;
+  tableTodos?: Readonly<Record<string, Block[]>>;
+}) {
   const text = <ReaderInline content={block.content} context={context} />;
   switch (block.kind) {
     case "heading1": return <h2>{text}</h2>;
@@ -307,6 +322,7 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
                     const align = alignOf(grid, rowIndex, columnIndex);
                     const fill = colorOf(grid, rowIndex, columnIndex);
                     const Cell = (rowIndex === 0 && grid.header_row) || (columnIndex === 0 && grid.header_column) ? "th" : "td";
+                    const cellTodos = tableTodos?.[`${row.id}:${column.id}`] ?? [];
                     const style: CSSProperties | undefined = (align.h || align.v || fill)
                       ? {
                           ...(align.h ? { textAlign: align.h } : {}),
@@ -323,6 +339,21 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
                         style={style}
                       >
                         <ReaderInline content={row.cells[column.id] ?? []} context={context} />
+                        {cellTodos.length ? (
+                          <div className="public-reader__table-todos">
+                            {cellTodos.map((todo) => (
+                              <div key={todo.id} className={`public-reader__table-todo${todo.checked ? " is-checked" : ""}`}>
+                                <span role="img" aria-label={todo.checked ? "已完成" : "未完成"}>{todo.checked ? "☑" : "☐"}</span>
+                                <span className="public-reader__table-todo-text"><ReaderInline content={todo.content} context={context} /></span>
+                                {todo.due_at ? (
+                                  <span className={`public-reader__table-todo-due${!todo.checked && isTodoDueOverdue(todo.due_at) ? " is-overdue" : ""}`}>
+                                    {formatTodoDue(todo.due_at)}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </Cell>
                     );
                   })}
@@ -390,7 +421,7 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
 export function ReaderBlocks({ tree, parentId = null, context, ancestors = new Set<string>() }: {
   tree: BlockTree; parentId?: string | null; context: ReaderContext; ancestors?: Set<string>;
 }) {
-  const blocks = orderedBlocks(tree, parentId).filter((block) => !ancestors.has(block.id));
+  const blocks = orderedBlocks(tree, parentId).filter((block) => !ancestors.has(block.id) && !(block.kind === "todo" && block.table_cell));
   const children: ReactNode[] = [];
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index];
@@ -408,7 +439,11 @@ export function ReaderBlocks({ tree, parentId = null, context, ancestors = new S
     } else {
       children.push(<div key={block.id} data-block-id={block.id} className={`public-reader__block public-reader__block--${block.kind}`}
         style={{ ...contentStyle(block.color), textAlign: block.align }}>
-        <BlockBody block={block} context={context} />
+        <BlockBody
+          block={block}
+          context={context}
+          tableTodos={block.kind === "table" ? tableCellTodos(tree, block.id) : undefined}
+        />
         <div className="public-reader__nested"><ReaderBlocks tree={tree} parentId={block.id} context={context} ancestors={new Set([...ancestors, block.id])} /></div>
       </div>);
     }

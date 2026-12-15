@@ -1,4 +1,4 @@
-import { CalendarClock, FileText, ExternalLink, ListTodo } from "lucide-react";
+import { CalendarClock, Check, FileText, ExternalLink, ListTodo } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { orderedBlocks, pageName } from "../../core/block-tree";
@@ -209,7 +209,8 @@ function MemoBlockNode({
   onPreviewImage?: (file: StoredFile) => void;
   onToggleTodo?: (blockId: string, checked: boolean) => void;
 }) {
-  const children = orderedBlocks(tree, block.id);
+  const allChildren = orderedBlocks(tree, block.id);
+  const children = allChildren.filter((child) => !(child.kind === "todo" && child.table_cell));
   const runOpts = {
     pages,
     allowTags: block.kind !== "code",
@@ -273,6 +274,13 @@ function MemoBlockNode({
   } else if (block.kind === "table") {
     const grid = tableGrid(block.table);
     const cells = tableCells(grid);
+    const tableTodos = new Map<string, Block[]>();
+    for (const child of allChildren) {
+      if (child.kind !== "todo" || !child.table_cell) continue;
+      const list = tableTodos.get(child.table_cell) ?? [];
+      list.push(child);
+      tableTodos.set(child.table_cell, list);
+    }
     body = (
       <div className="memo-table-wrap">
         <table className="memo-table">
@@ -282,9 +290,41 @@ function MemoBlockNode({
                 {rowCells.map((cellContent, cIdx) => {
                   const isHead = (grid.header_row && rIdx === 0) || (grid.header_column && cIdx === 0);
                   const CellTag = isHead ? "th" : "td";
+                  const cellTodos = tableTodos.get(`${grid.rows[rIdx]?.id}:${grid.columns[cIdx]?.id}`) ?? [];
                   return (
                     <CellTag key={grid.columns[cIdx]?.id ?? cIdx}>
                       {cellContent.length ? renderRuns(cellContent, { ...runOpts, allowTags: false }) : null}
+                      {cellTodos.length ? (
+                        <div className="memo-table-todos">
+                          {cellTodos.map((todo) => (
+                            <div key={todo.id} className={`memo-table-todo ${todo.checked ? "is-checked" : ""}`}>
+                              <button
+                                type="button"
+                                className={`checkbox ${todo.checked ? "is-checked" : ""}`}
+                                aria-label={todo.checked ? "标记为未完成" : "标记为完成"}
+                                aria-pressed={Boolean(todo.checked)}
+                                disabled={!interactiveTodo}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (interactiveTodo) onToggleTodo?.(todo.id, !todo.checked);
+                                }}
+                              >
+                                {todo.checked ? <Check size={12} strokeWidth={3} /> : null}
+                              </button>
+                              <span className="memo-table-todo__text">{renderRuns(todo.content, { ...runOpts, allowTags: false })}</span>
+                              {todo.due_at ? (
+                                <span
+                                  className={`memo-table-todo__due ${!todo.checked && isTodoDueOverdue(todo.due_at) ? "is-overdue" : ""}`}
+                                  title={`到期时间 ${formatTodoDue(todo.due_at)}`}
+                                >
+                                  <CalendarClock size={11} aria-hidden="true" />
+                                  <span>{formatTodoDue(todo.due_at)}</span>
+                                </span>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                     </CellTag>
                   );
                 })}

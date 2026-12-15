@@ -48,6 +48,7 @@ import { transformSelection } from "../../collaboration/ot/page";
 import { titleField, type PageOp } from "../../collaboration/protocol";
 import { storedTable } from "../../platform/records";
 import {
+  BLOCK_ORDER_STEP,
   blockOrderBetween,
   createBlock,
   descendantsOf,
@@ -62,6 +63,7 @@ import { normalizeStoredFile } from "../../core/files";
 import {
   applyTableWrites,
   fitTableColumns,
+  isPhantom,
   normalizeSimpleTable,
   TABLE_BYTE_BUDGET,
   tableBytes,
@@ -98,7 +100,7 @@ import {
   type ShownLink,
   type ToggleableMark,
 } from "../../core/inline-content";
-import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, Embed, InlineContent, InlineMarks, Mention, NotePage, StoredFile } from "../../core/types";
+import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, Embed, InlineContent, InlineMarks, Mention, NotePage, SimpleTable, StoredFile } from "../../core/types";
 import { imeComposing } from "../../core/keyboard";
 import { CardOffer, LinkHoverCard, TouchTokenTools, useLinkHover, type CardOfferState, type HoveredLink } from "./LinkHoverCard";
 import { copySingleImageBlocks, readBlocks, textToBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
@@ -288,7 +290,58 @@ const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showF
   openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
   pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
   retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
+  addTableTodo: true, removeTableTodo: true, changeTableTodo: true,
 };
+
+/** The to-do lines a simple table keeps in its cells. They are children of
+ *  the table block, hidden from the page's ordinary row layout. */
+function tableTodoChildren(tree: BlockTree, tableId: string): Block[] {
+  return Object.values(tree.by_id)
+    .filter((block) => block.kind === "todo" && block.parent_id === tableId && Boolean(block.table_cell));
+}
+
+/** A table-cell to-do's row and column ids, read from `rowId:columnId`. */
+function tableCellAddress(block: Block): { rowId: string; columnId: string } | null {
+  if (!block.table_cell) return null;
+  const [rowId, columnId] = block.table_cell.split(":");
+  return rowId && columnId ? { rowId, columnId } : null;
+}
+
+/** What a table write does to its cell to-do lines: those whose row or
+ *  column is gone go (with their descendants); one whose cell would be
+ *  hidden under a merge is a conflict, so the write is refused rather than
+ *  quietly losing the line. */
+function tableTodoCleanup(
+  tree: BlockTree,
+  tableId: string,
+  before: SimpleTable,
+  after: SimpleTable,
+): { remove: string[]; conflict: boolean } {
+  const beforeGrid = tableGrid(before);
+  const afterGrid = tableGrid(after);
+  const remove = new Set<string>();
+  let conflict = false;
+  for (const child of tableTodoChildren(tree, tableId)) {
+    const cell = tableCellAddress(child);
+    if (!cell) continue;
+    const beforeRow = beforeGrid.rows.findIndex((row) => row.id === cell.rowId);
+    const beforeColumn = beforeGrid.columns.findIndex((column) => column.id === cell.columnId);
+    const afterRow = afterGrid.rows.findIndex((row) => row.id === cell.rowId);
+    const afterColumn = afterGrid.columns.findIndex((column) => column.id === cell.columnId);
+    const existedBefore = beforeRow >= 0 && beforeColumn >= 0;
+    const existsAfter = afterRow >= 0 && afterColumn >= 0;
+    if (!existsAfter) {
+      if (existedBefore) {
+        remove.add(child.id);
+        for (const descendant of descendantsOf(tree, child.id)) remove.add(descendant.id);
+      }
+      continue;
+    }
+    const wasHidden = existedBefore && isPhantom(beforeGrid, beforeRow, beforeColumn);
+    if (isPhantom(afterGrid, afterRow, afterColumn) && !wasHidden) conflict = true;
+  }
+  return { remove: [...remove], conflict };
+}
 
 /** Where blocks let go over `target`'s row land: above it or below it — or
  *  inside it, past its middle and in from its left, when it holds blocks.
@@ -545,6 +598,23 @@ export function DocumentEditor({
   const caretX = useRef(0);
 
   const { rows, items } = useMemo(() => layout(tree), [tree]);
+  const tableTodosByTable = useMemo(() => {
+    const byTable = new Map<string, Record<string, Block[]>>();
+    for (const block of Object.values(tree.by_id)) {
+      if (block.kind !== "todo" || !block.table_cell) continue;
+      const parent = block.parent_id ? tree.by_id[block.parent_id] : undefined;
+      if (!parent || parent.kind !== "table") continue;
+      const cells = byTable.get(parent.id) ?? {};
+      (cells[block.table_cell] ??= []).push(block);
+      byTable.set(parent.id, cells);
+    }
+    for (const cells of byTable.values()) {
+      for (const list of Object.values(cells)) {
+        list.sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+      }
+    }
+    return byTable;
+  }, [tree]);
   const [renderWindow, setRenderWindow] = useState<{ pageId: string; count: number }>(() => ({
     pageId: page.id,
     count: !embed && !standalone && !subtreeRootId && items.length > PROGRESSIVE_INITIAL ? PROGRESSIVE_INITIAL : Number.POSITIVE_INFINITY,
@@ -3028,12 +3098,14 @@ export function DocumentEditor({
         toast("This table is full — turn it into a database to keep adding to it.", "error");
         return false;
       }
-      const nextTree: BlockTree = {
-        by_id: {
-          ...current.by_id,
-          [block.id]: { ...stored, table: afterTable },
-        },
-      };
+      const cleanup = tableTodoCleanup(current, block.id, before, afterTable);
+      if (cleanup.conflict) {
+        toast("含有待办列表的单元格不能合并或隐藏在其它单元格之下。", "error");
+        return false;
+      }
+      const byId = { ...current.by_id, [block.id]: { ...stored, table: afterTable } };
+      for (const id of cleanup.remove) delete byId[id];
+      const nextTree: BlockTree = { by_id: byId };
       standaloneUndoRef.current.push(current);
       if (standaloneUndoRef.current.length > 40) standaloneUndoRef.current.shift();
       standaloneRedoRef.current = [];
@@ -3053,6 +3125,12 @@ export function DocumentEditor({
       toast("This table is full — turn it into a database to keep adding to it.", "error");
       return false;
     }
+    const sourceTree = live[owner]?.block_tree ?? tree;
+    const cleanup = tableTodoCleanup(sourceTree, block.id, before, afterTable);
+    if (cleanup.conflict) {
+      toast("含有待办列表的单元格不能合并或隐藏在其它单元格之下。", "error");
+      return false;
+    }
     const removedTableRows = writes
       .filter((item): item is Extract<TableWrite, { kind: "row" }> => item.kind === "row" && !item.row)
       .map((item) => item.rowId);
@@ -3060,15 +3138,18 @@ export function DocumentEditor({
     const removedTableColumns = before.columns
       .map((col) => col.id)
       .filter((colId) => !afterColIds.has(colId));
-    if ((removedTableRows.length || removedTableColumns.length) && commitPageOps(owner, [{
-      op: {
-        type: "set_block_fields",
-        blockId: block.id,
-        patch: { table: storedTable(afterTable) },
-        ...(removedTableRows.length ? { removedTableRows } : {}),
-        ...(removedTableColumns.length ? { removedTableColumns } : {}),
+    if ((removedTableRows.length || removedTableColumns.length || cleanup.remove.length) && commitPageOps(owner, [
+      {
+        op: {
+          type: "set_block_fields",
+          blockId: block.id,
+          patch: { table: storedTable(afterTable) },
+          ...(removedTableRows.length ? { removedTableRows } : {}),
+          ...(removedTableColumns.length ? { removedTableColumns } : {}),
+        },
       },
-    }])) {
+      ...(cleanup.remove.length ? [{ op: { type: "delete_blocks" as const, blockIds: cleanup.remove } }] : []),
+    ])) {
       return true;
     }
     const base = ["pages", owner, "block_tree", "by_id", block.id, "table"];
@@ -3082,6 +3163,9 @@ export function DocumentEditor({
       if (item.kind === "colors") return Object.keys(item.colors).length ? { type: "set", path: [...base, "colors"], value: item.colors } : { type: "delete", path: [...base, "colors"] };
       return item.on ? { type: "set", path: [...base, item.which], value: true } : { type: "delete", path: [...base, item.which] };
     });
+    for (const id of cleanup.remove) {
+      mutations.push({ type: "delete", path: ["pages", owner, "block_tree", "by_id", id] });
+    }
     commitWrites([
       ...mutations,
       { type: "set", path: ["pages", owner, "updated_at"], value: new Date().toISOString() },
@@ -3125,6 +3209,48 @@ export function DocumentEditor({
       drop: onDrop,
       toggleCheck: (block) => execute(updateBlockFields(tree, block.id, { checked: !block.checked })),
       setDue: (block, dueAt) => execute(updateBlockFields(tree, block.id, { due_at: dueAt ?? undefined })),
+      addTableTodo: (block, rowId, columnId, afterTodoId) => {
+        if (readOnly) return null;
+        const table = tree.by_id[block.id];
+        if (!table || table.kind !== "table") return null;
+        const cell = `${rowId}:${columnId}`;
+        const siblings = tableTodoChildren(tree, block.id)
+          .filter((item) => item.table_cell === cell)
+          .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+        let order = (siblings.at(-1)?.order ?? 0) + BLOCK_ORDER_STEP;
+        if (afterTodoId) {
+          const index = siblings.findIndex((item) => item.id === afterTodoId);
+          if (index >= 0) {
+            const previous = siblings[index];
+            const next = siblings[index + 1];
+            order = next ? (previous.order + next.order) / 2 : previous.order + BLOCK_ORDER_STEP;
+          }
+        }
+        const id = createId("block");
+        execute({
+          mutations: [{
+            action: "put",
+            block: createBlock(id, "todo", {
+              parent_id: block.id,
+              order,
+              content: [],
+              checked: false,
+              table_cell: cell,
+            }),
+          }],
+        });
+        return id;
+      },
+      removeTableTodo: (block, todo) => {
+        if (readOnly || todo.parent_id !== block.id || !tree.by_id[todo.id]) return;
+        const transaction = deleteBlocks(tree, [todo.id], createId("block"));
+        if (transaction) execute(transaction);
+      },
+      changeTableTodo: (block, todo, content) => {
+        if (readOnly || todo.parent_id !== block.id || tree.by_id[todo.id]?.kind !== "todo") return;
+        const transaction = updateBlockContent(tree, todo.id, content);
+        if (transaction) execute(transaction, undefined, { fold: true });
+      },
       openBacklinks: (pageId, anchor) => setBacklinksFor({ id: pageId, anchor }),
       toggleLink: (block) => setShown({ line: block.id, at: soleLinkOffset(block.content) }, !soleLink(block.content)?.expanded),
       openLinkMenu: (block, anchor) => setPageMenu({ from: "link", blockId: block.id, anchor }),
@@ -3628,6 +3754,7 @@ export function DocumentEditor({
       key={row.block.id}
       {...renderMounts(row.block)}
       block={row.block}
+      tableTodos={row.block.kind === "table" ? tableTodosByTable.get(row.block.id) : undefined}
       owningPageId={historical || standalone ? undefined : ownerOf(row.block.id)}
       depth={row.depth}
       index={row.index}

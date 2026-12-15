@@ -59,6 +59,7 @@ export function createBlock(
     ...(normalizeDueAt(options.due_at) ? { due_at: normalizeDueAt(options.due_at) } : {}),
     ...(normalizeTodoId(options.todo_id) ? { todo_id: normalizeTodoId(options.todo_id) } : {}),
     ...(options.todo_unlinked === true ? { todo_unlinked: true } : {}),
+    ...(kind === "todo" && normalizeTableCell(options.table_cell) ? { table_cell: normalizeTableCell(options.table_cell) } : {}),
     ...(options.language === undefined ? {} : { language: options.language }),
     ...(isContentColor(options.color) ? { color: options.color } : {}),
     ...(typeof options.icon === "string" && options.icon && options.icon.length <= 16 ? { icon: options.icon } : {}),
@@ -90,6 +91,13 @@ export function normalizeBlockName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const name = value.replace(/\s+/g, " ").trim().slice(0, NAME_LIMIT);
   return name || undefined;
+}
+
+/** A to-do line's place in a simple table: `<row id>:<column id>`, both
+ *  plain keys as simple tables keep their rows and columns. */
+export function normalizeTableCell(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/.test(value) ? value : undefined;
 }
 
 /* Every parent's children, in order, from one pass over a tree. A tree is
@@ -295,6 +303,7 @@ function normalizeStoredBlock(value: unknown): Block | null {
     ...(normalizeDueAt(candidate.due_at) ? { due_at: normalizeDueAt(candidate.due_at) } : {}),
     ...(normalizeTodoId(candidate.todo_id) ? { todo_id: normalizeTodoId(candidate.todo_id) } : {}),
     ...(typeof candidate.todo_unlinked === "boolean" ? { todo_unlinked: candidate.todo_unlinked } : {}),
+    ...(typeof candidate.table_cell === "string" ? { table_cell: candidate.table_cell } : {}),
     ...(typeof candidate.language === "string" ? { language: candidate.language } : {}),
     ...(isContentColor(candidate.color) ? { color: candidate.color } : {}),
     ...(typeof candidate.icon === "string" ? { icon: candidate.icon } : {}),

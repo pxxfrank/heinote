@@ -2750,6 +2750,152 @@ pre.block__editable {
   line-height: 1.6;
 }
 
+/* A cell's to-do list. The lines are real to-do blocks, but are drawn and
+   typed in here rather than as rows of the page. */
+.stbl__todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 8px 10px;
+}
+
+.stbl__todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stbl__todo-check {
+  margin-top: 3px;
+}
+
+.stbl__todo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.55em;
+  padding: 1px 0;
+  color: var(--ink);
+  font-family: var(--font-page, var(--heinote-font-body));
+  font-size: calc(var(--read) * 0.875);
+  line-height: 1.55;
+  word-break: break-word;
+  outline: 0;
+}
+
+.stbl__todo-item.is-done .stbl__todo-text {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.stbl__todo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.stbl__todo-synced {
+  display: inline-flex;
+  align-items: center;
+  color: var(--blue);
+  opacity: 0.8;
+}
+
+.stbl__todo-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast, 120ms) ease, background var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease;
+}
+
+.stbl__todo-item:hover .stbl__todo-due,
+.stbl__todo-item:focus-within .stbl__todo-due,
+.stbl__todo-due:focus-visible,
+.stbl__todo-due.has-due {
+  opacity: 1;
+}
+
+.stbl__todo-due:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.stbl__todo-due.has-due {
+  border-color: var(--hairline);
+  background: var(--paper);
+  color: var(--ink-2);
+}
+
+.stbl__todo-due.is-overdue {
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--red);
+}
+
+.stbl__todo-due:disabled {
+  cursor: default;
+}
+
+.stbl__todo-remove {
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+  color: var(--ink-3);
+}
+
+.stbl__todo-item:hover .stbl__todo-remove,
+.stbl__todo-item:focus-within .stbl__todo-remove,
+.stbl__todo-remove:focus-visible {
+  opacity: 1;
+}
+
+.stbl__todo-remove:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.stbl__todo-add {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin-top: 1px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: calc(var(--read) * 0.8);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.stbl__todo-add:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+@media (hover: none) {
+  .stbl__todo-due,
+  .stbl__todo-remove {
+    opacity: 1;
+  }
+}
+
 .stbl__text code {
   margin-inline: 0.1em;
   padding: 0.08em 0.32em;

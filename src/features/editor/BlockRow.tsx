@@ -96,6 +96,8 @@ export interface BlockRowProps {
   /** True when this block's quote popover is currently open. */
   quoteActive?: boolean;
   surfaceContainer?: "main" | "peek";
+  /** The to-do lines kept in a simple table's cells, by `rowId:columnId`. */
+  tableTodos?: Readonly<Record<string, Block[]>>;
   actions: BlockActions;
 }
 
@@ -120,9 +122,7 @@ export interface BlockActions extends MediaActions, TableActions, EmbedActions {
   add(block: Block, anchor: AnchorRect, above: boolean): void;
   dragOver(block: Block, event: DragEvent<HTMLDivElement>): void;
   drop(event: DragEvent<HTMLDivElement>): void;
-  toggleCheck(block: Block): void;
   /** A to-do line's due moment; null clears it. */
-  setDue?(block: Block, dueAt: string | null): void;
   /** A line that is nothing but a link: show what it links here, by its
    *  mark… */
   toggleLink(block: Block): void;
@@ -366,6 +366,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             owningPageId={props.owningPageId}
             readOnly={readOnly}
             surfaceContainer={props.surfaceContainer}
+            tableTodos={props.tableTodos}
             actions={actions}
           />
         ) : block.kind === "embed" ? (

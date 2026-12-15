@@ -12,10 +12,12 @@ import {
 } from "../src/collaboration/ot/page.ts";
 import { isValidTextBoundary, normalizeRichText, richTextLength } from "../src/collaboration/ot/text.ts";
 import type { PageOp, TextStep } from "../src/collaboration/protocol.ts";
+import { normalizeTableCell } from "../src/core/block-tree.ts";
 import { CANVAS_INK_MAX_BYTES, CANVAS_INK_MAX_POINTS_PER_STROKE, CANVAS_INK_MAX_STROKES_PER_BLOCK } from "../src/core/canvas.ts";
 import { normalizeEmbed } from "../src/core/embeds.ts";
 import { markdownInlineToContent } from "../src/core/inline-markdown.ts";
 import { isKeptLink } from "../src/core/inline-content.ts";
+import { isPhantom, normalizeSimpleTable, tableGrid } from "../src/core/simple-table.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
 import type { RichText } from "../src/platform/schema.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
@@ -75,6 +77,7 @@ const operationSchema = z.discriminatedUnion("type", [
     afterId: identifier.optional(),
     text: z.string().max(100000).default(""),
     kind: z.enum(BLOCK_KINDS).optional(),
+    tableCell: z.string().max(140).optional(),
     color: z.enum(CONTENT_COLORS).optional(),
     file: storedFileSchema.optional(),
     embed: z.record(z.string(), z.unknown()).optional(),
@@ -195,8 +198,25 @@ function translateOperations(
     if (operation.type === "insert_block") {
       const after = operation.afterId ? requireBlock(operation.afterId) : undefined;
       const parentId = operation.parentId !== undefined ? operation.parentId : (after ? parentOf(after) : null);
-      if (parentId !== null) requireContainerParent(parentId);
       const kind = operation.file !== undefined ? "file" : operation.kind ?? "text";
+      let tableCell: string | undefined;
+      if (operation.tableCell !== undefined) {
+        if (kind !== "todo") fail(400, "tableCell 仅用于待办块。", "bad_request");
+        const normalizedCell = normalizeTableCell(operation.tableCell);
+        if (!normalizedCell) fail(400, "tableCell 必须是 rowId:columnId。", "bad_request");
+        if (parentId === null) fail(400, "tableCell 需要 parentId 指向表格块。", "bad_request");
+        const parent = requireBlock(parentId);
+        if (parent.kind !== "table" || !parent.table) fail(400, "tableCell 的父块必须是简单表格。", "bad_request");
+        const grid = tableGrid(normalizeSimpleTable(parent.table));
+        const [rowId, columnId] = normalizedCell.split(":");
+        const rowIndex = grid.rows.findIndex((row) => row.id === rowId);
+        const columnIndex = grid.columns.findIndex((column) => column.id === columnId);
+        if (rowIndex < 0 || columnIndex < 0) fail(400, "tableCell 指向的单元格不存在。", "bad_request");
+        if (isPhantom(grid, rowIndex, columnIndex)) fail(400, "tableCell 指向被合并隐藏的单元格。", "bad_request");
+        tableCell = normalizedCell;
+      } else if (parentId !== null) {
+        requireContainerParent(parentId);
+      }
       if (kind === "canvas_edge" && !operation.edge) fail(400, "canvas_edge 必须提供 edge 字段。", "bad_request");
       if ((kind === "canvas_card" || kind === "canvas_group" || kind === "canvas_shape" || kind === "canvas_ink") && !operation.frame) {
         fail(400, `${kind} 必须提供 frame 坐标框。`, "bad_request");
@@ -228,6 +248,7 @@ function translateOperations(
           ...(operation.edge ? { edge: operation.edge } : {}),
           ...(operation.ink ? { ink: operation.ink } : {}),
           ...(parentId ? { parent_id: parentId } : {}),
+          ...(tableCell ? { table_cell: tableCell } : {}),
           content,
         },
         parentId,

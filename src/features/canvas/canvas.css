@@ -283,6 +283,12 @@
 .canvas-card__body .public-reader__table table { border-collapse: collapse; font-size: 12.5px; }
 .canvas-card__body .public-reader__table th,
 .canvas-card__body .public-reader__table td { border: 1px solid var(--hairline-strong); padding: 4px 7px; text-align: left; }
+.canvas-card__body .public-reader__table-todos { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
+.canvas-card__body .public-reader__table-todo { display: flex; align-items: flex-start; gap: 4px; white-space: normal; }
+.canvas-card__body .public-reader__table-todo > [role="img"] { flex: none; color: var(--ink-2); }
+.canvas-card__body .public-reader__table-todo-text { min-width: 0; }
+.canvas-card__body .public-reader__table-todo.is-checked .public-reader__table-todo-text { color: var(--ink-3); text-decoration: line-through; }
+.canvas-card__body .public-reader__table-todo-due { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
 .canvas-card__body .public-reader__file,
 .canvas-card__body .public-reader__file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--paper); color: var(--ink); font-size: 12.5px; }
 .canvas-card__body .public-reader__file-size { color: var(--ink-3); font-size: 11.5px; }

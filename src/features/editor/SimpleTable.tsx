@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Baseline, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, Plus, Rows3, Columns3, Trash2, Ungroup } from "lucide-react";
+import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Baseline, CalendarClock, Check, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, ListTodo, Plus, Rows3, Columns3, SquareCheck, Trash2, Ungroup } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -18,6 +18,7 @@ import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
 import { useFold } from "../../hooks/useFold";
+import { DueDatePopover } from "../../components/DueDatePopover";
 import { createId } from "../../core/ids";
 import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, rangeLink, replaceRange, type ToggleableMark } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
@@ -62,14 +63,15 @@ import {
   type TableWrite,
 } from "../../core/simple-table";
 import type { Block, ContentColor, InlineContent } from "../../core/types";
-import { cellField } from "../../collaboration/protocol";
+import { cellField, blockField } from "../../collaboration/protocol";
 import { blockRecordId } from "../../platform/record-ids";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { tableEdges } from "../database/table-edges";
-import { CELL_GRAMMAR, RichField } from "./RichField";
+import { CELL_GRAMMAR, NAME_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
 import { gridFromClipboard, type ReadGrid } from "./table-clipboard";
 import { markForKey, MARKS } from "./marks";
+import { formatTodoDue, isTodoDueOverdue } from "../../core/todos";
 import { ColorMenu } from "./ColorMenu";
 
 /* A simple table — Notion's: a grid of cells in a page, drawn and edited in
@@ -113,6 +115,16 @@ export interface TableActions {
   leaveTable(block: Block, direction: -1 | 1, x: number): void;
   /** The table selected as a block (Escape from a selected cell). */
   selectTable(block: Block): void;
+  /** Adds a to-do line to a cell's checklist; answers its block id, or null. */
+  addTableTodo(block: Block, rowId: string, columnId: string, afterTodoId?: string): string | null;
+  /** Removes one to-do line from a cell. */
+  removeTableTodo(block: Block, todo: Block): void;
+  /** Replaces a cell to-do's words. */
+  changeTableTodo(block: Block, todo: Block, content: InlineContent): void;
+  /** Ticks or unticks a to-do line. */
+  toggleCheck(block: Block): void;
+  /** Sets or clears a to-do line's due moment. */
+  setDue?(block: Block, dueAt: string | null): void;
 }
 
 interface CellAt {
@@ -232,17 +244,148 @@ const widthOf = (width: number | undefined) => width ?? TABLE_COLUMN_WIDTH.fallb
 
 const newId = (kind: "column" | "row") => createId(kind === "column" ? "col" : "row");
 
+/** One to-do line kept in a table cell. It is a real to-do block, so the
+ *  todo list and this cell stay in step through the same server sync as a
+ *  to-do line in the page, but it is drawn and typed in here, not as a row. */
+function TableTodoRow({
+  tableBlock,
+  todo,
+  index,
+  owningPageId,
+  readOnly,
+  actions,
+  focusOnMount,
+  onAdd,
+  onFocus,
+}: {
+  tableBlock: Block;
+  todo: Block;
+  index: number;
+  owningPageId?: string;
+  readOnly: boolean;
+  actions: TableActions;
+  focusOnMount?: "all" | "end";
+  onAdd: (afterTodoId?: string) => void;
+  onFocus?: () => void;
+}) {
+  const [dueAnchor, setDueAnchor] = useState<AnchorRect | null>(null);
+  const done = todo.checked === true;
+  const dueOverdue = Boolean(todo.due_at) && !done && isTodoDueOverdue(todo.due_at);
+  return (
+    <div className={`stbl__todo-item ${done ? "is-done" : ""}`} data-table-todo-id={todo.id}>
+      <button
+        type="button"
+        className={`checkbox stbl__todo-check ${done ? "is-checked" : ""}`}
+        aria-label={done ? "标记为未完成" : "标记为完成"}
+        aria-pressed={done}
+        disabled={readOnly}
+        onClick={(event) => {
+          event.stopPropagation();
+          actions.toggleCheck(todo);
+        }}
+      >
+        {done ? <Check size={12} strokeWidth={3} /> : null}
+      </button>
+      <RichField
+        grammar={NAME_GRAMMAR}
+        content={todo.content}
+        className="stbl__todo-text"
+        label={`待办 ${index + 1}`}
+        placeholder="待办…"
+        readOnly={readOnly}
+        blockId={todo.id}
+        historyField={`table-todo:${tableBlock.id}:${todo.id}`}
+        collaboration={owningPageId ? { pageId: owningPageId, key: blockField(blockRecordId(owningPageId, todo.id)) } : undefined}
+        focusOnMount={focusOnMount}
+        onChange={(next) => actions.changeTableTodo(tableBlock, todo, next)}
+        onFocus={onFocus}
+        onKeyDown={(event) => {
+          if (imeComposing(event)) return;
+          if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            onAdd(todo.id);
+            return;
+          }
+          if (event.key === "Backspace" && !event.metaKey && !event.ctrlKey && !event.altKey && !inlinePlainText(todo.content)) {
+            event.preventDefault();
+            actions.removeTableTodo(tableBlock, todo);
+          }
+        }}
+      />
+      <span className="stbl__todo-meta" contentEditable={false}>
+        {todo.todo_id ? (
+          <span className="stbl__todo-synced" title="已同步到待办" aria-label="已同步到待办">
+            <ListTodo size={11} aria-hidden="true" />
+          </span>
+        ) : null}
+        {actions.setDue ? (
+          <button
+            type="button"
+            className={[
+              "stbl__todo-due",
+              todo.due_at ? "has-due" : "",
+              dueOverdue ? "is-overdue" : "",
+            ].filter(Boolean).join(" ")}
+            aria-label={todo.due_at ? `到期时间 ${formatTodoDue(todo.due_at)}` : "设置到期时间"}
+            disabled={readOnly}
+            onClick={(event) => {
+              event.stopPropagation();
+              setDueAnchor(rectOf(event.currentTarget));
+            }}
+          >
+            <CalendarClock size={11} aria-hidden="true" />
+            {todo.due_at ? <span>{formatTodoDue(todo.due_at)}</span> : null}
+          </button>
+        ) : null}
+        {!readOnly ? (
+          <button
+            type="button"
+            className="icon-btn stbl__todo-remove"
+            aria-label="删除待办"
+            title="删除待办"
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.removeTableTodo(tableBlock, todo);
+            }}
+          >
+            <Trash2 size={12} aria-hidden="true" />
+          </button>
+        ) : null}
+      </span>
+      {actions.setDue ? (
+        <DueDatePopover
+          open={Boolean(dueAnchor)}
+          anchor={dueAnchor}
+          group={`table-todo-due-${todo.id}`}
+          value={todo.due_at ?? null}
+          onSave={(iso) => {
+            actions.setDue?.(todo, iso);
+            setDueAnchor(null);
+          }}
+          onClear={() => {
+            actions.setDue?.(todo, null);
+            setDueAnchor(null);
+          }}
+          onClose={() => setDueAnchor(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 export const SimpleTable = memo(function SimpleTable({
   block,
   owningPageId,
   readOnly,
   surfaceContainer = "main",
+  tableTodos,
   actions,
 }: {
   block: Block;
   owningPageId?: string;
   readOnly: boolean;
   surfaceContainer?: "main" | "peek";
+  tableTodos?: Readonly<Record<string, Block[]>>;
   actions: TableActions;
 }) {
   const mobile = useFold();
@@ -257,6 +400,58 @@ export const SimpleTable = memo(function SimpleTable({
   const cells = useRef(new Map<string, HTMLElement>());
   const [range, setRange] = useState<CellRange | null>(null);
   const [focusedCell, setFocusedCell] = useState<CellAt | null>(null);
+  const [todoFocus, setTodoFocus] = useState<string | null>(null);
+  /* A newly added to-do takes the caret. Its field can mount a frame after
+     the block is put in the tree, and a page reset from an earlier line's
+     todo sync can briefly blur it, so hold the intent for a moment and put
+     the caret back while the person has not moved to another control. */
+  useEffect(() => {
+    const id = todoFocus;
+    if (!id) return;
+    const deadline = Date.now() + 1500;
+    let frame = 0;
+    let stopped = false;
+    let focusedOnce = false;
+    const stop = (clear: boolean) => {
+      stopped = true;
+      if (clear) setTodoFocus((current) => (current === id ? null : current));
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = frameRef.current?.querySelector<HTMLElement>(`.stbl__todo-text[data-block-id="${CSS.escape(id)}"]`);
+      if (target && event.target instanceof Node && target.contains(event.target)) return;
+      stop(true);
+    };
+    const tick = () => {
+      if (stopped) return;
+      const target = frameRef.current?.querySelector<HTMLElement>(`.stbl__todo-text[data-block-id="${CSS.escape(id)}"]`);
+      const active = document.activeElement;
+      if (target) {
+        if (active === target) {
+          focusedOnce = true;
+        } else if (!focusedOnce || !active || active === document.body) {
+          // The first focus is the line the person just added, even if the
+          // control that added it still holds focus.
+          focusRange(target, target.textContent?.length ?? 0);
+          focusedOnce = true;
+        } else {
+          stop(true);
+          return;
+        }
+      }
+      if (Date.now() < deadline) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        stop(true);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    frame = requestAnimationFrame(tick);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [tableTodos, todoFocus]);
   const subOverlayOpenRef = useRef(false);
   const [menu, setMenu] = useState<TableMenu | null>(null);
   const [hover, setHover] = useState<{ row: number; column: number } | null>(null);
@@ -491,6 +686,38 @@ export const SimpleTable = memo(function SimpleTable({
     return out;
   };
 
+  /** A cell the cell selection or the caret stands in when it is one cell. */
+  const singleSelectedCell = (): CellAt | null => {
+    const rect = activeRect();
+    if (!rect || selectedVisibleCells().length !== 1) return null;
+    const row = grid.rows[rect.row];
+    const column = grid.columns[rect.column];
+    return row && column ? { row: rect.row, column: rect.column } : null;
+  };
+
+  /** Add a to-do line to a cell (a real block under the table, shown here). */
+  const addTodoTo = (rowId: string, columnId: string, afterTodoId?: string) => {
+    if (readOnly) return;
+    if (!grid.rows.some((row) => row.id === rowId) || !grid.columns.some((column) => column.id === columnId)) return;
+    const id = actions.addTableTodo(block, rowId, columnId, afterTodoId);
+    if (!id) return;
+    setRange(null);
+    setTodoFocus(id);
+  };
+
+  const insertTodoAt = (at: CellAt | null) => {
+    if (!at) return;
+    const row = grid.rows[at.row];
+    const column = grid.columns[at.column];
+    if (row && column) addTodoTo(row.id, column.id);
+  };
+
+  const insertSelectedTodo = () => insertTodoAt(singleSelectedCell());
+
+  const onTodoFocus = () => {
+    if (range) setRange(null);
+  };
+
   /** A colour over the selection: a text colour marks the visible cells'
    *  words (the mark the format bar paints), a background fills the cells
    *  themselves. */
@@ -537,10 +764,23 @@ export const SimpleTable = memo(function SimpleTable({
     return shared && touched.every((cell) => colorOf(grid, cell.row, cell.column) === shared) ? `${shared}_background` : undefined;
   };
 
+  /** A merge takes the words of every cell but the top-left's back to the
+   *  top-left; a to-do list in any other cell would be swallowed with it. */
+  const mergeBlockedByTodos = (rect: CellRect): boolean => {
+    for (let r = rect.row; r < rect.row + rect.rows; r++)
+      for (let c = rect.column; c < rect.column + rect.columns; c++) {
+        if (r === rect.row && c === rect.column) continue;
+        const row = grid.rows[r];
+        const column = grid.columns[c];
+        if (row && column && tableTodos?.[`${row.id}:${column.id}`]?.length) return true;
+      }
+    return false;
+  };
+
   /** The whole selection becomes one cell — top-left keeps every word. */
   const mergeSelected = () => {
     const rect = expandedRect();
-    if (!rect) return;
+    if (!rect || mergeBlockedByTodos(rect)) return;
     const writes = mergeCells(grid, rect);
     if (!writes.length || !write(writes)) return;
     setRange({ anchor: { row: rect.row, column: rect.column }, focus: { row: rect.row + rect.rows - 1, column: rect.column + rect.columns - 1 } });
@@ -584,7 +824,7 @@ export const SimpleTable = memo(function SimpleTable({
       return anchor < rect.row + rect.rows && rect.row < anchor + span.rows
         && column < rect.column + rect.columns && rect.column < column + span.columns;
     });
-    return { mergeable: rect.rows * rect.columns > 1, splittable: touched };
+    return { mergeable: rect.rows * rect.columns > 1 && !mergeBlockedByTodos(rect), splittable: touched };
   };
 
   const onFrameKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -708,6 +948,9 @@ export const SimpleTable = memo(function SimpleTable({
   const onPointerDown = (event: ReactPointerEvent<HTMLTableElement>) => {
     // Touch swipes belong to native page/table scrolling; taps focus the cell natively via click.
     if (event.pointerType === "touch") return;
+    // A cell's to-do list is its own editing surface: its fields, checks and
+    // buttons take the press, not the table's cell selection.
+    if ((event.target as Element).closest(".stbl__todo-list")) return;
     /* A press of another button (right, middle) takes no caret either: its
        preventDefault keeps the cell from focusing, so a right-press on the
        cell selection does not dissolve it before its menu opens — the
@@ -1227,14 +1470,16 @@ export const SimpleTable = memo(function SimpleTable({
     alignCell(h?: "left" | "center" | "right", v?: "top" | "middle" | "bottom"): void;
     mergeCell(): void;
     splitCell(): void;
+    insertTodo(): void;
     setColor(color: ContentColor | undefined, where?: "text" | "background"): void;
     toggleMark(mark: ToggleableMark): void;
     setLink(href: string | undefined): void;
-  }>({ alignCell: () => {}, mergeCell: () => {}, splitCell: () => {}, setColor: () => {}, toggleMark: () => {}, setLink: () => {} });
+  }>({ alignCell: () => {}, mergeCell: () => {}, splitCell: () => {}, insertTodo: () => {}, setColor: () => {}, toggleMark: () => {}, setLink: () => {} });
   cellOps.current = {
     alignCell: (h, v) => applyAlign({ h, v }),
     mergeCell: mergeSelected,
     splitCell: splitSelected,
+    insertTodo: () => insertTodoAt(focusedCell ?? singleSelectedCell()),
     setColor: (color, where) => applyColorToSelected(color, where),
     toggleMark: (mark) => {
       const sel = activeCellSelection();
@@ -1310,6 +1555,7 @@ export const SimpleTable = memo(function SimpleTable({
       backgroundColor: selectedFill(),
       canMergeCell: ops.mergeable,
       canSplitCell: ops.splittable,
+      canInsertCellTodo: Boolean(focusedCell || singleSelectedCell()),
       canUndo: canUndo(),
       canRedo: canRedo(),
       subOverlayOpen: subOverlayOpenRef.current,
@@ -1321,6 +1567,7 @@ export const SimpleTable = memo(function SimpleTable({
       alignCell: (h, v) => cellOps.current.alignCell(h, v),
       mergeCell: () => cellOps.current.mergeCell(),
       splitCell: () => cellOps.current.splitCell(),
+      insertCellTodo: () => cellOps.current.insertTodo(),
       setColor: (color, where) => cellOps.current.setColor(color, where),
       setSubOverlayOpen: (open) => {
         if (open && focusedCell) {
@@ -1387,7 +1634,7 @@ export const SimpleTable = memo(function SimpleTable({
             onClick={(event) => {
               if (readOnly) return;
               const target = event.target as Element | null;
-              if (!target || target.closest(".stbl__text, a, button")) return;
+              if (!target || target.closest(".stbl__text, .stbl__todo-list, a, button")) return;
               const cell = target.closest<HTMLElement>("td[data-row-index]");
               if (!cell || cell.closest(".stbl__table") !== event.currentTarget) return;
               const text = cell.querySelector<HTMLElement>(".stbl__text");
@@ -1423,6 +1670,7 @@ export const SimpleTable = memo(function SimpleTable({
                     // A merged cell reads its anchor's key — its own is the
                     // anchor's, the phantom cells it covers are not drawn.
                     const fill = colorOf(grid, rowIndex, columnIndex);
+                    const todos = tableTodos?.[`${row.id}:${column.id}`] ?? [];
                     return (
                     <td
                       key={column.id}
@@ -1480,6 +1728,35 @@ export const SimpleTable = memo(function SimpleTable({
                           });
                         }}
                       />
+                      {todos.length ? (
+                        <div className="stbl__todo-list">
+                          {todos.map((todo, todoIndex) => (
+                            <TableTodoRow
+                              key={todo.id}
+                              tableBlock={block}
+                              todo={todo}
+                              index={todoIndex}
+                              owningPageId={owningPageId}
+                              readOnly={readOnly}
+                              actions={actions}
+                              focusOnMount={todoFocus === todo.id ? "end" : undefined}
+                              onAdd={(afterTodoId) => addTodoTo(row.id, column.id, afterTodoId)}
+                              onFocus={onTodoFocus}
+                            />
+                          ))}
+                          {readOnly ? null : (
+                            <button
+                              type="button"
+                              className="stbl__todo-add"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => addTodoTo(row.id, column.id)}
+                            >
+                              <Plus size={12} aria-hidden="true" />
+                              <span>添加待办</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
                     </td>
                     );
                   })}
@@ -1672,6 +1949,16 @@ export const SimpleTable = memo(function SimpleTable({
               disabled={!selectionOps().splittable}
               onSelect={() => { closeMenu(); splitSelected(); }}
             />
+            <MenuItem
+              icon={<SquareCheck size={16} />}
+              label="插入待办列表"
+              disabled={readOnly || !singleSelectedCell()}
+              onSelect={() => {
+                const at = singleSelectedCell();
+                closeMenu();
+                insertTodoAt(at);
+              }}
+            />
             <MenuDivider />
             <MenuItem
               icon={<Eraser size={16} />}
@@ -1706,6 +1993,11 @@ export const SimpleTable = memo(function SimpleTable({
             <Tooltip label="Split cells">
               <button type="button" className="icon-btn" aria-label="Split cells" disabled={!selectionOps().splittable} onClick={splitSelected}>
                 <Ungroup size={16} />
+              </button>
+            </Tooltip>
+            <Tooltip label="插入待办列表">
+              <button type="button" className="icon-btn" aria-label="插入待办列表" disabled={!singleSelectedCell()} onClick={insertSelectedTodo}>
+                <SquareCheck size={16} />
               </button>
             </Tooltip>
           </div>

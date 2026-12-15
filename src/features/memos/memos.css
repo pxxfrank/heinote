@@ -616,6 +616,48 @@
   font-weight: 600;
 }
 
+/* A table cell's to-do list in a memo: the same to-do blocks, read only. */
+.memo-table-todos {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.memo-table-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.memo-table-todo .checkbox {
+  margin-top: 2px;
+}
+
+.memo-table-todo__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.memo-table-todo.is-checked .memo-table-todo__text {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.memo-table-todo__due {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.memo-table-todo__due.is-overdue {
+  color: var(--red);
+}
+
 .memo-body.is-collapsed {
   max-height: 158px;
   overflow: hidden;

@@ -40,6 +40,8 @@ export function layout(tree: BlockTree): { rows: Rendered[]; items: Item[] } {
   const visit = (parentId: string | null, depth: number, run: { value: number }): Item[] => {
     const items: Item[] = [];
     for (const block of orderedBlocks(tree, parentId)) {
+      // A table's to-do list is drawn in its cell by the table, not as a row.
+      if (block.kind === "todo" && block.table_cell) continue;
       if (block.kind === "page") {
         items.push({ kind: "page", page: block, depth, items: visit(block.id, depth, run) });
         continue;

@@ -1,7 +1,8 @@
 import { orderedBlocks } from "./block-tree";
 import { inlinePlainText, inlineReadableText, MENTION_CHAR, type DescribeMention } from "./inline-content";
+import { tableGrid } from "./simple-table";
 import { normalizeDueAt, normalizeTodoId } from "./todos";
-import type { BlockTree } from "./types";
+import type { Block, BlockTree } from "./types";
 
 /** One to-do line as the document's gathered checklist shows it. */
 export interface ChecklistItem {
@@ -28,7 +29,30 @@ export function extractChecklist(
   const visited = new Set<string>();
 
   const walk = (parentId: string | null, depth: number) => {
-    for (const block of orderedBlocks(tree, parentId)) {
+    const blocks = orderedBlocks(tree, parentId);
+    const parent = parentId ? tree.by_id[parentId] : undefined;
+    const ordered = parent?.kind === "table" && parent.table
+      ? (() => {
+          const grid = tableGrid(parent.table);
+          const rank = new Map<string, number>();
+          grid.rows.forEach((row, rowIndex) => {
+            grid.columns.forEach((column, columnIndex) => {
+              rank.set(`${row.id}:${column.id}`, rowIndex * grid.columns.length + columnIndex);
+            });
+          });
+          return [...blocks].sort((left: Block, right: Block) => {
+            const leftRank = left.table_cell ? rank.get(left.table_cell) : undefined;
+            const rightRank = right.table_cell ? rank.get(right.table_cell) : undefined;
+            if (leftRank !== undefined && rightRank !== undefined) {
+              return leftRank - rightRank || left.order - right.order || left.id.localeCompare(right.id);
+            }
+            if (leftRank !== undefined) return -1;
+            if (rightRank !== undefined) return 1;
+            return 0;
+          });
+        })()
+      : blocks;
+    for (const block of ordered) {
       if (visited.has(block.id)) continue;
       visited.add(block.id);
       let childDepth = depth;

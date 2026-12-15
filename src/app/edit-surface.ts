@@ -25,6 +25,7 @@ export interface ActiveEditSurface {
   cellAlign?: { h?: "left" | "center" | "right"; v?: "top" | "middle" | "bottom" };
   canMergeCell?: boolean;
   canSplitCell?: boolean;
+  canInsertCellTodo?: boolean;
   undo?: () => void;
   redo?: () => void;
   done: () => void;
@@ -43,6 +44,7 @@ export interface ActiveEditSurface {
   alignCell?: (h?: "left" | "center" | "right", v?: "top" | "middle" | "bottom") => void;
   mergeCell?: () => void;
   splitCell?: () => void;
+  insertCellTodo?: () => void;
   setSubOverlayOpen?: (open: boolean) => void;
 }
 

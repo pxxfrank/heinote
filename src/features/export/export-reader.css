@@ -744,6 +744,13 @@ html.has-js .public-reader__image { cursor: zoom-in; }
 .public-reader__table code { background: var(--fill-hover); color: inherit; }
 .public-reader__table[data-sticky-first="true"] tr > :first-child { position: sticky; left: 0; z-index: 1; background-color: var(--paper); box-shadow: inset -1px 0 0 var(--hairline-strong); }
 .public-reader__table[data-sticky-first="true"] tr > th:first-child { background-color: var(--paper); background-image: linear-gradient(var(--fill), var(--fill)); }
+.public-reader__table-todos { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; }
+.public-reader__table-todo { display: flex; align-items: flex-start; gap: 6px; white-space: normal; }
+.public-reader__table-todo > [role="img"] { flex: none; color: var(--ink-2); }
+.public-reader__table-todo-text { min-width: 0; overflow-wrap: anywhere; }
+.public-reader__table-todo.is-checked .public-reader__table-todo-text { color: var(--ink-3); text-decoration: line-through; }
+.public-reader__table-todo-due { flex: none; margin-left: auto; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.public-reader__table-todo-due.is-overdue { color: var(--danger); }
 
 @media (max-width: 520px) {
   .public-reader__content { padding: 24px 20px; line-height: 1.7; }

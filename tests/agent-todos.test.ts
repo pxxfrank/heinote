@@ -438,3 +438,54 @@ test("todos support all 9 background colors, filtering, custom type labels, and 
   const listAfterLabels = ok(await f.agent.request("/todos"));
   assert.deepEqual(listAfterLabels.colorLabels, { blue: "研发", pink: "生活" });
 });
+
+test("an Agent can put a to-do line in a simple table cell", async (t) => {
+  const f = await fixture(t);
+  const doc = ok(await f.agent.request("/pages", {
+    method: "POST",
+    body: { title: "表格待办", markdown: "| 列A | 列B |\n| --- | --- |\n| 文本 |  |" },
+  }), 201);
+  const read = ok(await f.agent.request(`/pages/${doc.id}`));
+  const table = Object.values(read.page.block_tree.by_id as Record<string, Json>)
+    .find((block) => block.kind === "table");
+  assert.ok(table);
+  const rowId = Object.keys(table.table.rows)[0];
+  const columnId = table.table.columns[0].id;
+  const insert = async (payload: Json) => f.agent.request(`/pages/${doc.id}/operations`, {
+    method: "POST",
+    body: {
+      requestId: crypto.randomUUID(),
+      generation: read.collaboration.generation,
+      baseRevision: read.collaboration.revision,
+      mode: "apply",
+      operations: [payload],
+    },
+  });
+
+  // Only a todo block, in an existing cell, with a table as its parent.
+  ok(await insert({ type: "insert_block", kind: "text", text: "x", parentId: table.id, tableCell: `${rowId}:${columnId}` }), 400);
+  ok(await insert({ type: "insert_block", kind: "todo", text: "x", parentId: table.id, tableCell: "nope:nope" }), 400);
+
+  const inserted = ok(await insert({
+    type: "insert_block",
+    kind: "todo",
+    text: "表内待办",
+    parentId: table.id,
+    tableCell: `${rowId}:${columnId}`,
+  }));
+  const todoBlock = Object.values(inserted.page.block_tree.by_id as Record<string, Json>)
+    .find((block) => block.kind === "todo" && block.table_cell === `${rowId}:${columnId}`);
+  assert.ok(todoBlock);
+  assert.equal(todoBlock.parent_id, table.id);
+
+  // The block auto-syncs like any other to-do line in a personal document.
+  const todos = ok(await f.agent.request("/todos?status=all&limit=50"));
+  const linked = todos.todos.find((todo: Json) => todo.sourceBlockId === todoBlock.id);
+  assert.ok(linked);
+  assert.equal(linked.title, "表内待办");
+
+  // The readable projection keeps it inside the cell.
+  const markdown = ok(await f.agent.request(`/pages/${doc.id}/markdown`));
+  assert.match(markdown.markdown, /\|.*表内待办.*\|/);
+  assert.match(markdown.markdown, /- \[ \] 表内待办/);
+});
