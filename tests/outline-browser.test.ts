@@ -136,13 +136,28 @@ test("document editor shows Notion-style outline rail, hover popover, scroll jum
     await expect(page.locator(".doc__title")).toContainText("架构设计总览");
     await expect(page.locator(".page-outline--pinned")).toBeVisible();
 
-    // Narrowing below wide threshold falls back to tick rail; mobile width hides it.
+    // Narrowing below wide threshold falls back to the tick rail.
     await page.setViewportSize({ width: 960, height: 900 });
     await expect(page.locator(".page-outline--pinned")).toHaveCount(0);
     await expect(page.locator(".page-outline__rail")).toBeVisible();
 
+    // On a narrow window the outline stays available as a compact button that
+    // opens the same card, jumps, and closes again.
     await page.setViewportSize({ width: 500, height: 900 });
-    await expect(page.locator(".page-outline")).toHaveCount(0);
+    const pill = page.locator(".page-outline__pill");
+    await expect(pill).toBeVisible();
+    await expect(page.locator(".page-outline__rail")).toHaveCount(0);
+    await pill.click();
+    await expect(page.locator(".page-outline__card")).toBeVisible();
+    await page.locator(".page-outline__item").last().click();
+    await expect.poll(async () => {
+      return page.locator(".page-surface").evaluate((el) => el.scrollTop);
+    }).toBeGreaterThan(400);
+    // Moving the pointer away lets the hover-opened card close, without
+    // touching the pinned preference.
+    await page.mouse.move(10, 10);
+    await expect(page.locator(".page-outline__card")).toHaveCount(0);
+    await expect(page.locator(".page-outline__pill")).toBeVisible();
 
     // Widening again restores pinned state and unpinning collapses back to tick rail.
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -150,6 +165,16 @@ test("document editor shows Notion-style outline rail, hover popover, scroll jum
     await page.locator(".page-outline__pin").click();
     await expect(page.locator(".page-outline--pinned")).toHaveCount(0);
     await expect(page.locator(".page-outline__rail")).toBeVisible();
+
+    // The page bar's outline button shows and hides the outline too.
+    const outlineToggle = page.locator(".topbar__outline");
+    await expect(outlineToggle).toHaveAttribute("aria-label", "显示大纲");
+    await outlineToggle.click();
+    await expect(page.locator(".page-outline__card")).toBeVisible();
+    await expect(outlineToggle).toHaveAttribute("aria-label", "隐藏大纲");
+    await outlineToggle.click();
+    await expect(page.locator(".page-outline__card")).toHaveCount(0);
+    await expect(outlineToggle).toHaveAttribute("aria-label", "显示大纲");
   } finally {
     await server.close();
     await rm(directory, { recursive: true, force: true });

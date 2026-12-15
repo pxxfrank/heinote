@@ -10,6 +10,7 @@ import {
   FolderInput,
   Image as ImageIcon,
   Link,
+  ListTree,
   Maximize2,
   MessageSquareQuote,
   MessagesSquare,
@@ -40,6 +41,11 @@ import { isPageFullWidth } from "../../core/workspace-state";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { LAND_EVENT, PAGE_FIND_EVENT, requestLanding } from "../editor/landing";
+import {
+  PAGE_OUTLINE_EVENT,
+  PAGE_OUTLINE_STATE_EVENT,
+  type PageOutlineStateDetail,
+} from "../../core/outline";
 import { MoveToMenu } from "../editor/MoveToMenu";
 import { PAGE_FONTS, pageFont } from "../editor/page-decoration";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
@@ -123,6 +129,7 @@ export function PageActions({
   };
   const mobile = useFold();
   const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [moveAnchor, setMoveAnchor] = useState<AnchorRect | null>(null);
   const [copyAnchor, setCopyAnchor] = useState<AnchorRect | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -130,6 +137,28 @@ export function PageActions({
   useEffect(() => {
     if (copyAnchor) void ensureAllSpaces();
   }, [copyAnchor, ensureAllSpaces]);
+
+  // The outline's opened/closed state lives with the outline itself; this bar
+  // mirrors it so its button reads as a toggle.
+  useEffect(() => {
+    setOutlineOpen(false);
+    const onOutlineState = (event: Event) => {
+      const detail = event instanceof CustomEvent ? (event.detail as PageOutlineStateDetail | undefined) : undefined;
+      if (!detail || detail.pageId !== page.id) return;
+      if (detail.inPeek !== Boolean(moreRef.current?.closest(".side-peek"))) return;
+      setOutlineOpen(detail.open);
+    };
+    window.addEventListener(PAGE_OUTLINE_STATE_EVENT, onOutlineState);
+    return () => window.removeEventListener(PAGE_OUTLINE_STATE_EVENT, onOutlineState);
+  }, [page.id]);
+
+  const outlineable = page.kind === "document" || page.kind === "database";
+  const outlineInPeek = () => Boolean(moreRef.current?.closest(".side-peek"));
+  const toggleOutline = () => {
+    window.dispatchEvent(new CustomEvent(PAGE_OUTLINE_EVENT, {
+      detail: { pageId: page.id, inPeek: outlineInPeek() },
+    }));
+  };
   // Where the page may go, read only while the picker is open.
   const moveTargets = useWorkspaceState(
     (state) => (moveAnchor ? Object.values(state.pages).filter((candidate) => canMovePage(page.id, candidate.id)) : null),
@@ -290,6 +319,20 @@ export function PageActions({
           </button>
         </Tooltip>
       ) : null}
+      {outlineable && !mobile ? (
+        <Tooltip label={outlineOpen ? "隐藏大纲" : "显示大纲"}>
+          <button
+            type="button"
+            className={`icon-btn topbar__outline ${outlineOpen ? "is-on" : ""}`}
+            aria-label={outlineOpen ? "隐藏大纲" : "显示大纲"}
+            aria-pressed={outlineOpen}
+            data-outline-trigger
+            onClick={toggleOutline}
+          >
+            <ListTree size={16} />
+          </button>
+        </Tooltip>
+      ) : null}
       <Tooltip label={favorite ? "Remove from favorites" : "Add to favorites"}>
         <button
           type="button"
@@ -383,6 +426,18 @@ export function PageActions({
                 const inPeek = Boolean(moreRef.current?.closest(".side-peek"));
                 setMoreAnchor(null);
                 window.dispatchEvent(new CustomEvent(PAGE_FIND_EVENT, { detail: { pageId: page.id, inPeek } }));
+              }}
+            />
+          ) : null}
+          {outlineable ? (
+            <MenuItem
+              icon={<ListTree size={16} />}
+              label={outlineOpen ? "隐藏大纲" : "显示大纲"}
+              onSelect={() => {
+                setMoreAnchor(null);
+                window.dispatchEvent(new CustomEvent(PAGE_OUTLINE_EVENT, {
+                  detail: { pageId: page.id, inPeek: outlineInPeek() },
+                }));
               }}
             />
           ) : null}

@@ -10,6 +10,27 @@ export interface OutlineItem {
   depth: number;
 }
 
+/** Dispatched on the window to show/hide a page's outline from a page-level
+ *  control (the top bar). `open` omitted toggles it. */
+export const PAGE_OUTLINE_EVENT = "notes:page-outline";
+
+/** Dispatched by the outline when its expanded state changes, so the page bar
+ *  can mirror the open/closed state. */
+export const PAGE_OUTLINE_STATE_EVENT = "notes:page-outline-state";
+
+export interface PageOutlineDetail {
+  pageId?: string;
+  open?: boolean;
+  inPeek?: boolean;
+}
+
+export interface PageOutlineStateDetail {
+  pageId: string;
+  open: boolean;
+  pinned: boolean;
+  inPeek: boolean;
+}
+
 function headingLevel(kind: Block["kind"]): 1 | 2 | 3 | 4 | 5 | null {
   switch (kind) {
     case "heading1": return 1;

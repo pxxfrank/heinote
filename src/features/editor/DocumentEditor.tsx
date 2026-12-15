@@ -4813,7 +4813,7 @@ export function DocumentEditor({
   }
 
   const fullWidth = isPageFullWidth(page, preferences.default_full_width);
-  const showOutline = !embed && surfaceContainer === "main";
+  const showOutline = !embed && !standalone && !subtreeRootId && (surfaceContainer === "main" || surfaceContainer === "peek");
   const outlineItems = useMemo(
     () => (showOutline ? extractOutline(tree, describeMention) : []),
     [describeMention, showOutline, tree],
@@ -5030,6 +5030,7 @@ export function DocumentEditor({
       {showOutline && outlineItems.length > 0 ? (
         <PageOutline
           items={outlineItems}
+          pageId={page.id}
           contentRoot={articleEl}
           topOffset={0}
           pinnedTopOffset={24}

@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.125",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "feature",
+        "text": "文档大纲在所有窗口宽度都可用：宽屏保留刻度轨与悬停展开，窄屏和移动端显示「大纲」按钮；顶部栏新增大纲图标与「显示大纲/隐藏大纲」菜单项，可一键展开或收起。"
+      },
+      {
+        "category": "feature",
+        "text": "大纲面板新增关闭按钮，支持按 Esc、点击外部或点击顶部栏按钮隐藏，并可固定到右侧；点击标题会选中并平滑跳转到对应标题，深层标题尚未渲染时会等待渲染完成再跳转。"
+      },
+      {
+        "category": "improvement",
+        "text": "大纲面板、标题栏图标与顶部栏按钮统一使用现有界面样式。"
+      }
+    ]
+  },
+  {
     "version": "0.1.124",
     "date": "2026-12-15",
     "items": [

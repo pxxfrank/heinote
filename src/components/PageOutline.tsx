@@ -1,6 +1,11 @@
-import { Pin, PinOff } from "lucide-react";
+import { ListTree, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import type { OutlineItem } from "../core/outline";
+import {
+  PAGE_OUTLINE_EVENT,
+  PAGE_OUTLINE_STATE_EVENT,
+  type OutlineItem,
+  type PageOutlineDetail,
+} from "../core/outline";
 import "./page-outline.css";
 
 const PIN_STORAGE_KEY = "heinote.outline.pinned";
@@ -58,6 +63,8 @@ interface LayoutMetrics {
 
 export interface PageOutlineProps {
   items: OutlineItem[];
+  /** The page this outline belongs to; page-level controls address it by id. */
+  pageId: string;
   /** Root element containing the rendered `[data-block-id]` blocks. */
   contentRoot: HTMLElement | null;
   /** Vertical scroll container; auto-discovered from `contentRoot` if omitted. */
@@ -79,6 +86,7 @@ export interface PageOutlineProps {
  *  pinned sidebar that stays clear of the text column. */
 export function PageOutline({
   items,
+  pageId,
   contentRoot,
   scrollContainer: scrollContainerProp,
   topOffset = 0,
@@ -98,11 +106,24 @@ export function PageOutline({
   const leaveTimerRef = useRef<number | null>(null);
   const clickLockRef = useRef<{ id: string; until: number } | null>(null);
 
-  const scrollContainer = useMemo(() => {
-    if (scrollContainerProp) return scrollContainerProp;
-    if (!contentRoot) return null;
-    return contentRoot.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader") ?? contentRoot.parentElement;
-  }, [contentRoot, scrollContainerProp]);
+  // Resolved on each render rather than memoised: switching between the
+  // desktop and mobile shell (or into a side peek) can move the article under
+  // a fresh scroll container while the article element itself stays the same.
+  const scrollContainer = scrollContainerProp
+    ?? contentRoot?.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader")
+    ?? contentRoot?.parentElement
+    ?? null;
+
+  /** Hide the outline and drop the pin: "隐藏" must stay hidden after a reload. */
+  const closeOutline = useCallback(() => {
+    setClickedOpen(false);
+    setHovered(false);
+    setPinnedPref((current) => {
+      if (!current) return current;
+      writePinnedPreference(pinStorageKey, false);
+      return false;
+    });
+  }, [pinStorageKey]);
 
   const itemIdsKey = useMemo(() => items.map((item) => item.id).join("\0"), [items]);
 
@@ -133,7 +154,8 @@ export function PageOutline({
     };
   }, [scrollContainer]);
 
-  const visible = items.length > 0 && metrics.width >= SHOW_MIN_WIDTH;
+  const visible = items.length > 0 && metrics.width > 0;
+  const wideRail = visible && metrics.width >= SHOW_MIN_WIDTH;
   const canPin = metrics.width >= PIN_MIN_WIDTH;
   const isPinned = visible && pinnedPref && canPin;
   const isExpanded = isPinned || hovered || clickedOpen;
@@ -243,20 +265,20 @@ export function PageOutline({
     activeLink?.scrollIntoView({ block: "nearest" });
   }, [activeId, isExpanded]);
 
-  // Close click-opened popover on Escape or outside pointer press.
+  // Close click-opened popover on Escape or outside pointer press. Escape also
+  // closes one opened by hovering or pinning.
   useEffect(() => {
-    if (!clickedOpen || isPinned) return;
+    if (!isExpanded) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
-        setClickedOpen(false);
-        setHovered(false);
-      }
+      if (!clickedOpen || isPinned || !wrapperRef.current) return;
+      if (wrapperRef.current.contains(event.target as Node)) return;
+      const trigger = (event.target as Element | null)?.closest?.("[data-outline-trigger]");
+      if (trigger) return;
+      setClickedOpen(false);
+      setHovered(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setClickedOpen(false);
-        setHovered(false);
-      }
+      if (event.key === "Escape" && !event.defaultPrevented) closeOutline();
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -264,7 +286,56 @@ export function PageOutline({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [clickedOpen, isPinned]);
+  }, [clickedOpen, closeOutline, isExpanded, isPinned]);
+
+  // A page-level control (the page bar's outline button) shows, hides, or
+  // toggles this page's outline. Match the host so the main pane and a side
+  // peek do not both answer the same control.
+  useEffect(() => {
+    if (!contentRoot) return;
+    const onOpenEvent = (event: Event) => {
+      if (!contentRoot.isConnected) return;
+      const detail = event instanceof CustomEvent ? (event.detail as PageOutlineDetail | undefined) : undefined;
+      if (detail?.pageId && detail.pageId !== pageId) return;
+      const inPeek = Boolean(contentRoot.closest(".side-peek.is-shown"));
+      if (detail?.inPeek !== undefined && detail.inPeek !== inPeek) return;
+      if (!inPeek) {
+        const pane = contentRoot.closest(".workspace-pane");
+        if (pane && !pane.classList.contains("is-focused")) return;
+      }
+      if (detail?.open === true) {
+        setClickedOpen(true);
+      } else if (detail?.open === false) {
+        closeOutline();
+      } else if (isExpanded) {
+        closeOutline();
+      } else {
+        setClickedOpen(true);
+      }
+    };
+    window.addEventListener(PAGE_OUTLINE_EVENT, onOpenEvent);
+    return () => window.removeEventListener(PAGE_OUTLINE_EVENT, onOpenEvent);
+  }, [contentRoot, isExpanded, pageId, closeOutline]);
+
+  // Let the page bar mirror the outline's state.
+  useEffect(() => {
+    if (!visible) return;
+    const dispatch = () => {
+      window.dispatchEvent(new CustomEvent(PAGE_OUTLINE_STATE_EVENT, {
+        detail: {
+          pageId,
+          open: isExpanded,
+          pinned: isPinned,
+          inPeek: Boolean(contentRoot?.closest(".side-peek.is-shown")),
+        },
+      }));
+    };
+    dispatch();
+    // Also announce after mount so a page bar whose listener attaches in the
+    // same commit still hears the current state.
+    const timer = window.setTimeout(dispatch, 0);
+    return () => window.clearTimeout(timer);
+  }, [contentRoot, isExpanded, isPinned, pageId, visible]);
 
   useEffect(() => () => {
     if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
@@ -304,40 +375,58 @@ export function PageOutline({
   const jumpTo = (item: OutlineItem, event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     if (!scrollContainer || !contentRoot) return;
-    let target = findBlockElement(contentRoot, item.id);
-    if (!target && onEnsureBlock) {
-      onEnsureBlock(item.id);
-      target = findBlockElement(contentRoot, item.id);
-    }
-    if (!target) return;
+    const keyboard = event.detail === 0;
+    let ensured = false;
 
-    const containerRect = scrollContainer.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const destination = Math.max(0, scrollContainer.scrollTop + (targetRect.top - containerRect.top) - topOffset - 16);
-
-    clickLockRef.current = { id: item.id, until: Date.now() + CLICK_LOCK_MS };
-    setActiveId(item.id);
-    scrollContainer.scrollTo({
-      top: destination,
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-    });
-    flashTarget(target);
-
-    // Keyboard activation moves focus to the heading target so keyboard readers
-    // can immediately navigate or scroll from that section.
-    if (event.detail === 0) {
-      const hadTabIndex = target.hasAttribute("tabindex");
-      if (!hadTabIndex) target.setAttribute("tabindex", "-1");
-      target.focus({ preventScroll: true });
-      if (!hadTabIndex) {
-        const cleanup = () => target.removeAttribute("tabindex");
-        target.addEventListener("blur", cleanup, { once: true });
+    // A deep heading may not have mounted yet on a long document (progressive
+    // rendering). Ask for it, then wait a few frames for it to appear before
+    // scrolling, instead of giving up on the first miss.
+    const perform = (attempt: number) => {
+      const target = findBlockElement(contentRoot, item.id);
+      if (!target) {
+        if (!ensured) {
+          ensured = true;
+          onEnsureBlock?.(item.id);
+        }
+        if (attempt < 60) window.requestAnimationFrame(() => perform(attempt + 1));
+        return;
       }
-    }
 
-    if (!isPinned && clickedOpen) {
-      setClickedOpen(false);
-    }
+      // Resolve the scroller again: switching between the desktop and mobile
+      // shell (or into a side peek) can move the article under a fresh scroll
+      // container while the article element itself stays the same.
+      const scroller = scrollContainerProp
+        ?? contentRoot.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader")
+        ?? scrollContainer;
+      const containerRect = scroller.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const destination = Math.max(0, scroller.scrollTop + (targetRect.top - containerRect.top) - topOffset - 16);
+
+      clickLockRef.current = { id: item.id, until: Date.now() + CLICK_LOCK_MS };
+      setActiveId(item.id);
+      scroller.scrollTo({
+        top: destination,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+      flashTarget(target);
+
+      // Keyboard activation moves focus to the heading target so keyboard readers
+      // can immediately navigate or scroll from that section.
+      if (keyboard) {
+        const hadTabIndex = target.hasAttribute("tabindex");
+        if (!hadTabIndex) target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+        if (!hadTabIndex) {
+          const cleanup = () => target.removeAttribute("tabindex");
+          target.addEventListener("blur", cleanup, { once: true });
+        }
+      }
+
+      if (!isPinned && clickedOpen) {
+        setClickedOpen(false);
+      }
+    };
+    perform(0);
   };
 
   if (!visible) return null;
@@ -372,12 +461,13 @@ export function PageOutline({
         }
       }}
     >
-      {!isPinned ? (
+      {!isPinned && wideRail ? (
         <button
           type="button"
           className={`page-outline__rail${denseTicks ? " page-outline__rail--dense" : ""}`}
           aria-label="页面大纲"
           aria-expanded={isExpanded}
+          title="展开大纲"
           onClick={() => setClickedOpen((open) => !open)}
         >
           {items.map((item) => {
@@ -393,25 +483,53 @@ export function PageOutline({
         </button>
       ) : null}
 
+      {!isPinned && !wideRail && !isExpanded ? (
+        <button
+          type="button"
+          className="page-outline__pill"
+          aria-label="页面大纲"
+          aria-expanded={false}
+          title="展开大纲"
+          onClick={() => setClickedOpen(true)}
+        >
+          <ListTree size={14} aria-hidden="true" />
+          <span>大纲</span>
+        </button>
+      ) : null}
+
       {isExpanded ? (
         <nav
           className={`page-outline__card${isPinned ? " page-outline__card--pinned" : ""}`}
           aria-label="页面大纲"
         >
           <div className="page-outline__head">
-            <span className="page-outline__title">大纲</span>
-            {canPin ? (
+            <span className="page-outline__title">
+              <ListTree size={13} aria-hidden="true" />
+              <span>大纲</span>
+            </span>
+            <span className="page-outline__head-actions">
+              {canPin ? (
+                <button
+                  type="button"
+                  className={`page-outline__pin${isPinned ? " is-pinned" : ""}`}
+                  aria-label={isPinned ? "取消固定大纲" : "固定大纲到右侧"}
+                  aria-pressed={isPinned}
+                  title={isPinned ? "取消固定" : "固定到右侧"}
+                  onClick={togglePin}
+                >
+                  {isPinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+                </button>
+              ) : null}
               <button
                 type="button"
-                className={`page-outline__pin${isPinned ? " is-pinned" : ""}`}
-                aria-label={isPinned ? "取消固定大纲" : "固定大纲到右侧"}
-                aria-pressed={isPinned}
-                title={isPinned ? "取消固定" : "固定到右侧"}
-                onClick={togglePin}
+                className="page-outline__close"
+                aria-label="隐藏大纲"
+                title="隐藏大纲"
+                onClick={closeOutline}
               >
-                {isPinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+                <X size={13} aria-hidden="true" />
               </button>
-            ) : null}
+            </span>
           </div>
           <div ref={listRef} className="page-outline__list">
             {items.map((item) => {
