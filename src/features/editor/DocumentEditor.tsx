@@ -27,11 +27,13 @@ import { flushSync } from "react-dom";
 import { Popover } from "../../components/Popover";
 import { PageFindBar } from "../../components/PageFindBar";
 import { PageOutline } from "../../components/PageOutline";
+import { PageTodoChecklist, type ChecklistEntry } from "../../components/PageTodoChecklist";
 import { extractOutline } from "../../core/outline";
+import { extractChecklist } from "../../core/checklist";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatTodoCompletedSpan, formatTodoCreated } from "../../core/todos";
-import { createTodo, listTodos, type TodoDto } from "../todos/todo-api";
+import { createTodo, listTodos, trashTodo, type TodoDto } from "../todos/todo-api";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
 import { useLinkSurface } from "../../app/link-surface";
@@ -397,6 +399,7 @@ export function DocumentEditor({
     preferences,
     spaces,
     activeSpace,
+    activeSpaceId,
     switchSpace,
     setPreference,
     undo,
@@ -1851,6 +1854,39 @@ export function DocumentEditor({
       toast(reason instanceof Error ? reason.message : "同步到待办失败", "error");
     }
   }, [execute, readOnly, standalone, todoSourcePageId, toast, tree]);
+
+  /* The gathered checklist writes through the same block fields as the lines
+     themselves, so the server keeps any linked todo in step; "仅本文档" takes
+     the link off, and syncing a line by hand makes its todo from its source. */
+  const handleChecklistToggle = useCallback((item: ChecklistEntry, checked: boolean) => {
+    if (readOnly || !tree.by_id[item.id]) return;
+    execute(updateBlockFields(tree, item.id, { checked }));
+  }, [execute, readOnly, tree]);
+
+  const handleChecklistDue = useCallback((item: ChecklistEntry, dueAt: string | null) => {
+    if (readOnly || !tree.by_id[item.id]) return;
+    execute(updateBlockFields(tree, item.id, { due_at: dueAt ?? undefined }));
+  }, [execute, readOnly, tree]);
+
+  const handleChecklistSynced = useCallback((item: ChecklistEntry, synced: boolean) => {
+    if (readOnly || !tree.by_id[item.id]) return;
+    if (synced) {
+      if (item.todoId) return;
+      void createTodo({ sourcePageId: item.pageId, sourceBlockId: item.id })
+        .then(() => toast("已同步到待办", "success"))
+        .catch((reason) => toast(reason instanceof Error ? reason.message : "同步到待办失败", "error"));
+      return;
+    }
+    if (item.todoId) {
+      // "仅本文档" takes it out of the todo list: the todo goes to the trash
+      // (where it can be restored), which also takes the line's link off.
+      void trashTodo(item.todoId)
+        .then(() => toast("已改为仅本文档，待办已移入回收站", "success"))
+        .catch((reason) => toast(reason instanceof Error ? reason.message : "移除待办失败", "error"));
+      return;
+    }
+    execute(updateBlockFields(tree, item.id, { todo_unlinked: true }));
+  }, [execute, readOnly, toast, tree]);
 
   /* The editor as its parts read it — typing, keys, selected blocks' keys,
      pictures and files — and act through it. */
@@ -4818,6 +4854,15 @@ export function DocumentEditor({
     () => (showOutline ? extractOutline(tree, describeMention) : []),
     [describeMention, showOutline, tree],
   );
+  const showChecklist = !embed && !standalone && !subtreeRootId
+    && page.kind === "document" && !shareToken && !historical;
+  const checklistItems = useMemo<ChecklistEntry[]>(() => {
+    if (!showChecklist) return [];
+    return extractChecklist(tree, describeMention).map((item) => ({
+      ...item,
+      pageId: composite.owner.get(item.id) ?? page.id,
+    }));
+  }, [composite, describeMention, page.id, showChecklist, tree]);
 
   return (
     <article
@@ -4989,6 +5034,20 @@ export function DocumentEditor({
             </div>
           ) : null}
         </div>
+
+        {showChecklist && checklistItems.length ? (
+          <PageTodoChecklist
+            pageId={page.id}
+            items={checklistItems}
+            readOnly={readOnly}
+            canSync={!readOnly && activeSpaceId === "personal"}
+            contentRoot={articleEl}
+            onEnsureBlock={ensureAllRendered}
+            onToggle={handleChecklistToggle}
+            onSetDue={handleChecklistDue}
+            onSetSync={handleChecklistSynced}
+          />
+        ) : null}
 
         <KnowledgeBaseHome pageId={page.id} />
 

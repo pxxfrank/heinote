@@ -69,6 +69,7 @@ const FUNCTIONAL_SPECS = [
   "pinned-versions-browser.test.ts",
   "todo-line-sync-browser.test.ts",
   "todo-project-quadrant-browser.test.ts",
+  "checklist-browser.test.ts",
 ];
 
 const PERF_SPECS = [

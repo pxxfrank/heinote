@@ -1,0 +1,233 @@
+/* The document's gathered to-do checklist: a collapsible card above the body
+   that lists every to-do line, with tick, due moment and todo-list link. */
+
+.doc-checklist {
+  margin: 2px 0 22px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md, 12px);
+  background: color-mix(in srgb, var(--fill) 55%, var(--paper));
+}
+
+.doc-checklist__toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 7px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-checklist__toggle:hover {
+  background: var(--fill-hover);
+}
+
+.doc-checklist__toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.doc-checklist__heading {
+  color: var(--ink);
+}
+
+.doc-checklist__count {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.doc-checklist__list {
+  margin: 0;
+  padding: 2px 0 6px;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+  max-height: min(46dvh, 400px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.doc-checklist__item {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 5px 10px 5px calc(12px + var(--check-indent, 0) * 14px);
+  transition: background var(--t-fast, 120ms) ease;
+}
+
+.doc-checklist__item:hover {
+  background: color-mix(in srgb, var(--fill-hover) 55%, transparent);
+}
+
+.doc-checklist__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  padding: 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.doc-checklist__check:hover {
+  border-color: var(--blue);
+}
+
+.doc-checklist__check.is-checked {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+.doc-checklist__check:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.doc-checklist__check:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.doc-checklist__title {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.doc-checklist__title:hover {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 0.18em;
+}
+
+.doc-checklist__title:focus-visible {
+  border-radius: var(--r-sm);
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.doc-checklist__item.is-done .doc-checklist__title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-3);
+}
+
+.doc-checklist__meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.doc-checklist__due,
+.doc-checklist__sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease, border-color var(--t-fast, 120ms) ease;
+}
+
+.doc-checklist__due:hover,
+.doc-checklist__sync:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.doc-checklist__due:focus-visible,
+.doc-checklist__sync:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.doc-checklist__due:disabled,
+.doc-checklist__sync:disabled {
+  cursor: default;
+}
+
+.doc-checklist__due.has-due {
+  border-color: var(--hairline);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-checklist__due.is-overdue {
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--red);
+}
+
+.doc-checklist__sync.is-synced {
+  border-color: color-mix(in srgb, var(--blue) 25%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  color: var(--blue);
+}
+
+/* Jumping from the checklist flashes the line it lands on. */
+.doc-checklist-flash {
+  border-radius: var(--r-sm);
+  animation: doc-checklist-flash 1.4s var(--e-out, ease);
+}
+
+@keyframes doc-checklist-flash {
+  0% { background: var(--blue-tint); }
+  55% { background: var(--blue-tint); }
+  100% { background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-checklist-flash {
+    animation: none;
+  }
+
+  .doc-checklist__item,
+  .doc-checklist__check,
+  .doc-checklist__due,
+  .doc-checklist__sync {
+    transition: none;
+  }
+}
