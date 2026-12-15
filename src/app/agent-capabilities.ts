@@ -298,6 +298,11 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/todos": { cli: "todo-add", mcp: "save_todo", docPath: "/todos" },
   "PATCH /api/v1/todos/:id": { cli: "todo-edit", mcp: "save_todo", docPath: "/todos/:id" },
   "PUT /api/v1/todos/colors": { cli: "todo-color-label", docPath: "/todos/colors" },
+  "PUT /api/v1/todos/projects": {
+    cli: null,
+    cliExempt: "The project list is the person's own setup in the todos panel; a todo's project is still written by todo-add/todo-edit",
+    docPath: "/todos/projects",
+  },
   "DELETE /api/v1/todos/:id": { cli: "todo-delete", docPath: "/todos/:id" },
   "POST /api/v1/todos/:id/restore": { cli: "todo-restore", docPath: "/todos/:id/restore" },
 

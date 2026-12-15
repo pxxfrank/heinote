@@ -499,6 +499,8 @@ export default schema({
         pinned_memo_tags: t.list(t.string()).optional(),
         /** Optional user-defined type names for personal todo background colors, keyed by ColorName. */
         todo_color_labels: object().optional(),
+        /** The personal projects todos are filed under, in the order they were set up. */
+        todo_projects: t.list(t.string(120), 200).optional(),
       },
       agents: "read",
     },

@@ -120,6 +120,22 @@ export function normalizeTodoProject(raw: unknown): string | undefined {
   return trimmed.slice(0, TODO_PROJECT_MAX_LENGTH);
 }
 
+/** The personal projects a person has set up, as they are kept: trimmed,
+ *  unique, in order, and never more than a couple of hundred. */
+export function normalizeTodoProjectList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const project = normalizeTodoProject(entry);
+    if (!project || seen.has(project)) continue;
+    seen.add(project);
+    out.push(project);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
 export function todoQuadrantLabel(quadrant: TodoQuadrant | null | undefined): string {
   return TODO_QUADRANT_OPTIONS.find((option) => option.id === quadrant)?.label ?? "";
 }

@@ -95,13 +95,14 @@ import {
   trashTodo,
   updateTodo,
   updateTodoColorLabels,
+  updateTodoProjects,
   uploadTodoFile,
   type TodoCounts,
   type TodoDaySummary,
   type TodoDto,
   type TodoLinkedPageDto,
 } from "./todo-api";
-import { TodoProjectPicker, TodoQuadrantPicker } from "./TodoMetaPickers";
+import { TodoProjectManager, TodoProjectPicker, TodoQuadrantPicker } from "./TodoMetaPickers";
 import "./todos.css";
 
 interface PageOption {
@@ -906,6 +907,7 @@ interface TodoRowProps {
   onSaveProject(todo: TodoDto, project: string | null): Promise<void>;
   onSaveQuadrant(todo: TodoDto, quadrant: TodoQuadrant | null): Promise<void>;
   projectOptions: readonly string[];
+  onManageProjects(): void;
   onAttachFilesToTodo(todo: TodoDto, files: File[], baseTree?: BlockTree): Promise<void>;
   onToggleComplete(todo: TodoDto): Promise<void>;
   onTogglePin(todo: TodoDto): Promise<void>;
@@ -918,6 +920,7 @@ interface TodoRowProps {
   onOpenTimePopover(todo: TodoDto, anchor: AnchorRect): void;
   onCreateLinkedPage(todo: TodoDto): Promise<void>;
   onDragStartRow(todoId: string): void;
+  onDragEndRow(): void;
   onDropOnRow(targetTodoId: string, position: "before" | "after"): void;
   pageOptions: readonly PageOption[];
   activeSpaceId: string;
@@ -945,6 +948,7 @@ function TodoRow({
   onSaveProject,
   onSaveQuadrant,
   projectOptions,
+  onManageProjects,
   onAttachFilesToTodo,
   onToggleComplete,
   onTogglePin,
@@ -957,6 +961,7 @@ function TodoRow({
   onOpenTimePopover,
   onCreateLinkedPage,
   onDragStartRow,
+  onDragEndRow,
   onDropOnRow,
   pageOptions,
   activeSpaceId,
@@ -1273,6 +1278,7 @@ function TodoRow({
       data-todo-color={todo.color ?? undefined}
       draggable={canDrag && !editingTitle && !expanded}
       onDragStart={() => onDragStartRow(todo.id)}
+      onDragEnd={() => onDragEndRow()}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1696,6 +1702,7 @@ function TodoRow({
         value={todo.project}
         projects={projectOptions}
         onSave={(project) => { void onSaveProject(todo, project).finally(() => setProjectAnchor(null)); }}
+        onManage={onManageProjects}
         onClose={() => setProjectAnchor(null)}
       />
       <TodoQuadrantPicker
@@ -1782,7 +1789,7 @@ function TodoRow({
 
 export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
   const mobile = useFold();
-  const { createPage, updatePage, saveNow, spaces, activeSpaceId, setPreference } = useWorkspace();
+  const { createPage, updatePage, saveNow, spaces, activeSpaceId, setPreference, preferences } = useWorkspace();
   const pages = useWorkspaceState((s) => s.pages);
   const {
     todoNav,
@@ -1802,6 +1809,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [colorLabels, setColorLabels] = useState<Partial<Record<ColorName, string>>>({});
   const [colorFilter, setColorFilter] = useState<"all" | "none" | ColorName>("all");
   const [viewMode, setViewMode] = useState<"list" | "matrix">("list");
+  const [projectManagerOpen, setProjectManagerOpen] = useState(false);
+  const [projectsBusy, setProjectsBusy] = useState(false);
+  const [dropZone, setDropZone] = useState<string | null>(null);
   const [draftColor, setDraftColor] = useState<ColorName | null>(null);
 
   const [draftTitleContent, setDraftTitleContent] = useState<InlineContent>([]);
@@ -1964,12 +1974,27 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     return activeTodos.filter((item) => item.color === colorFilter);
   }, [activeTodos, colorFilter]);
 
-  /** The project names already in use, for the project picker's suggestions. */
+  /** The project names the person has set up, plus any a todo already uses, in
+   *  order, for the picker and the project manager. */
   const projectOptions = useMemo(() => {
-    const names = new Set<string>();
-    for (const item of todos) if (item.project) names.add(item.project);
-    return [...names].sort((left, right) => left.localeCompare(right, "zh-Hans-CN"));
-  }, [todos]);
+    const names = [...(preferences.todo_projects ?? [])];
+    const seen = new Set(names);
+    for (const item of todos) {
+      if (!item.project || seen.has(item.project)) continue;
+      seen.add(item.project);
+      names.push(item.project);
+    }
+    return names;
+  }, [preferences.todo_projects, todos]);
+
+  /** How many active todos each project holds, for the project manager. */
+  const projectCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of activeTodos) {
+      if (item.project) counts[item.project] = (counts[item.project] ?? 0) + 1;
+    }
+    return counts;
+  }, [activeTodos]);
 
   /** The active todos under each project, each split into its four quadrants
    *  (with the ones not put in a quadrant kept apart). */
@@ -2302,6 +2327,72 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
+  /** Saves the project list and renames/removes projects on all todos at once. */
+  const saveProjects = async (input: {
+    projects?: string[];
+    rename?: { from: string; to: string };
+    clear?: string[];
+  }): Promise<boolean> => {
+    if (projectsBusy) return false;
+    setProjectsBusy(true);
+    try {
+      const result = await updateTodoProjects(input);
+      setPreference("todo_projects", result.projects);
+      bumpTodoRefresh();
+      return true;
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "保存项目失败", "error");
+      return false;
+    } finally {
+      setProjectsBusy(false);
+    }
+  };
+
+  const handleAddProject = async (name: string): Promise<boolean> => {
+    if (projectOptions.includes(name)) return false;
+    const saved = await saveProjects({ projects: [...projectOptions, name] });
+    if (saved) toast(`已添加项目「${name}」`, "success");
+    return saved;
+  };
+
+  const handleRenameProject = async (from: string, to: string): Promise<boolean> => {
+    const next = projectOptions.map((name) => (name === from ? to : name));
+    const saved = await saveProjects({ projects: next, rename: { from, to } });
+    if (saved) toast(`项目已改名为「${to}」`, "success");
+    return saved;
+  };
+
+  const handleRemoveProject = async (name: string): Promise<boolean> => {
+    const saved = await saveProjects({
+      projects: projectOptions.filter((item) => item !== name),
+      clear: [name],
+    });
+    if (saved) toast(`已删除项目「${name}」，其待办转为未分项目`, "success");
+    return saved;
+  };
+
+  /** Drag a todo into a quadrant (or a project's unplaced area): its quadrant
+   *  — and the project when the drop is under another project — moves with it. */
+  const moveTodoToZone = async (todoId: string, project: string | null, quadrant: TodoQuadrant | null) => {
+    const todo = todos.find((item) => item.id === todoId);
+    if (!todo) return;
+    if ((todo.project ?? null) === project && (todo.quadrant ?? null) === quadrant) return;
+    try {
+      const updated = await updateTodo(todoId, { project, quadrant });
+      setTodos((cur) => cur.map((item) => (item.id === todoId ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "移动待办失败", "error");
+    }
+  };
+
+  const dropIntoZone = (project: string | null, quadrant: TodoQuadrant | null) => {
+    const draggedId = draggingIdRef.current;
+    draggingIdRef.current = null;
+    setDropZone(null);
+    if (draggedId) void moveTodoToZone(draggedId, project, quadrant);
+  };
+
   const handleAttachFilesToTodo = useCallback(async (todo: TodoDto, files: File[], baseTree?: BlockTree) => {
     if (!files.length) return;
     const refusal = refuseFiles(files);
@@ -2424,6 +2515,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
   const handleDropOnRow = async (targetTodoId: string, position: "before" | "after") => {
     const draggedId = draggingIdRef.current;
+    // In the matrix a row is dropped on a quadrant, not between rows: the
+    // quadrant card handles the move, so keep the drag id for it.
+    if (viewMode === "matrix") return;
     draggingIdRef.current = null;
     if (!draggedId || draggedId === targetTodoId) return;
     const dragged = activeTodos.find((t) => t.id === draggedId);
@@ -2520,6 +2614,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onSaveProject={handleSaveProject}
       onSaveQuadrant={handleSaveQuadrant}
       projectOptions={projectOptions}
+      onManageProjects={() => setProjectManagerOpen(true)}
       onAttachFilesToTodo={handleAttachFilesToTodo}
       onToggleComplete={handleToggleComplete}
       onTogglePin={handleTogglePin}
@@ -2556,6 +2651,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onOpenTimePopover={(targetTodo, anchor) => setTimeTarget({ todo: targetTodo, anchor })}
       onCreateLinkedPage={(targetTodo) => handleCreateLinkedPageForTodo(targetTodo)}
       onDragStartRow={(id) => { draggingIdRef.current = id; }}
+      onDragEndRow={() => { draggingIdRef.current = null; setDropZone(null); }}
       onDropOnRow={(targetId, pos) => void handleDropOnRow(targetId, pos)}
       pageOptions={pageOptions}
       activeSpaceId={activeSpaceId}
@@ -2651,6 +2747,15 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
               ) : null}
 
               <div className="todo-view-bar">
+                <button
+                  type="button"
+                  className="todo-projects-open"
+                  title="提前设置和管理项目"
+                  onClick={() => setProjectManagerOpen(true)}
+                >
+                  <FolderKanban size={13} aria-hidden="true" />
+                  <span>管理项目</span>
+                </button>
                 <div className="todo-view-switch" role="group" aria-label="待办视图">
                   <button
                     type="button"
@@ -2905,11 +3010,28 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                         <div className="todo-quadrants">
                           {TODO_QUADRANT_OPTIONS.map((option) => {
                             const items = matrix.get(option.id) ?? [];
+                            const zoneKey = `${name}::${option.id}`;
                             return (
                               <section
                                 key={option.id}
-                                className={`todo-quadrant-card todo-quadrant-card--${option.id}`}
+                                className={`todo-quadrant-card todo-quadrant-card--${option.id} ${dropZone === zoneKey ? "is-drop-target" : ""}`}
                                 aria-label={`${option.label} (${items.length})`}
+                                onDragOver={(event) => {
+                                  if (!draggingIdRef.current) return;
+                                  event.preventDefault();
+                                  event.dataTransfer.dropEffect = "move";
+                                  if (dropZone !== zoneKey) setDropZone(zoneKey);
+                                }}
+                                onDragLeave={(event) => {
+                                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                                    setDropZone((current) => (current === zoneKey ? null : current));
+                                  }
+                                }}
+                                onDrop={(event) => {
+                                  if (!draggingIdRef.current) return;
+                                  event.preventDefault();
+                                  dropIntoZone(name || null, option.id);
+                                }}
                               >
                                 <header className="todo-quadrant-card__head">
                                   <span className="todo-quadrant-card__title">{option.label}</span>
@@ -2918,7 +3040,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                                 </header>
                                 {items.length ? (
                                   <div className="todo-list todo-list--compact" role="list">
-                                    {items.map((todo) => renderRow(todo, false))}
+                                    {items.map((todo) => renderRow(todo, true))}
                                   </div>
                                 ) : (
                                   <div className="todo-quadrant-card__empty">暂无待办</div>
@@ -2927,17 +3049,42 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                             );
                           })}
                         </div>
-                        {unplaced.length ? (
-                          <div className="todo-project__unplaced">
-                            <div className="todo-project__unplaced-head">
-                              <span>未分象限</span>
-                              <span>{unplaced.length}</span>
+                        {(() => {
+                          const zoneKey = `${name}::unplaced`;
+                          return (
+                            <div
+                              className={`todo-project__unplaced ${dropZone === zoneKey ? "is-drop-target" : ""}`}
+                              onDragOver={(event) => {
+                                if (!draggingIdRef.current) return;
+                                event.preventDefault();
+                                event.dataTransfer.dropEffect = "move";
+                                if (dropZone !== zoneKey) setDropZone(zoneKey);
+                              }}
+                              onDragLeave={(event) => {
+                                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                                  setDropZone((current) => (current === zoneKey ? null : current));
+                                }
+                              }}
+                              onDrop={(event) => {
+                                if (!draggingIdRef.current) return;
+                                event.preventDefault();
+                                dropIntoZone(name || null, null);
+                              }}
+                            >
+                              <div className="todo-project__unplaced-head">
+                                <span>未分象限</span>
+                                <span>{unplaced.length}</span>
+                              </div>
+                              {unplaced.length ? (
+                                <div className="todo-list todo-list--compact" role="list">
+                                  {unplaced.map((todo) => renderRow(todo, true))}
+                                </div>
+                              ) : (
+                                <div className="todo-project__unplaced-empty">拖到这里可移出四象限</div>
+                              )}
                             </div>
-                            <div className="todo-list todo-list--compact" role="list">
-                              {unplaced.map((todo) => renderRow(todo, false))}
-                            </div>
-                          </div>
-                        ) : null}
+                          );
+                        })()}
                       </section>
                     );
                   })}
@@ -3172,6 +3319,16 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       >
         {previewImage ? <img src={todoFileUrl(previewImage)} alt={previewImage.name} /> : null}
       </Modal>
+      <TodoProjectManager
+        open={projectManagerOpen}
+        projects={projectOptions}
+        counts={projectCounts}
+        busy={projectsBusy}
+        onAdd={handleAddProject}
+        onRename={handleRenameProject}
+        onRemove={handleRemoveProject}
+        onClose={() => setProjectManagerOpen(false)}
+      />
     </main>
   );
 }

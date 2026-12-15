@@ -81,8 +81,7 @@ test("todos are filed by project and each project is split into four quadrants",
   await looseRow.hover();
   await looseRow.getByRole("button", { name: `设置项目 ${"零散事项"}`, exact: true }).click();
   const projectDialog = page.getByRole("dialog", { name: "设置项目", exact: true });
-  await projectDialog.getByLabel("项目名称").fill("产品发布");
-  await projectDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await projectDialog.getByRole("button", { name: "产品发布", exact: true }).click();
   await expect(looseRow.locator(".todo-meta-chip--project")).toContainText("产品发布");
 
   await looseRow.hover();
@@ -103,4 +102,34 @@ test("todos are filed by project and each project is split into four quadrants",
     .toContainText("零散事项");
   // The other projects kept their own quadrants.
   await expect(page.locator('.todo-project[aria-label="客户支持"]')).toContainText("回复工单");
+
+  // Projects are set up ahead of time in the manager: add one, rename it,
+  // and remove it, without touching a todo.
+  await page.getByRole("button", { name: "管理项目", exact: true }).click();
+  const manager = page.getByRole("dialog", { name: "管理项目", exact: true });
+  await expect(manager).toBeVisible();
+  await manager.getByLabel("新项目名称").fill("日常事务");
+  await manager.getByRole("button", { name: "添加", exact: true }).click();
+  await expect(manager).toContainText("日常事务");
+  await manager.getByRole("button", { name: "重命名项目 日常事务", exact: true }).click();
+  const renameInput = manager.getByLabel("重命名项目 日常事务");
+  await renameInput.fill("生活");
+  await renameInput.press("Enter");
+  await expect(manager).toContainText("生活");
+  await expect(manager).not.toContainText("日常事务");
+  await manager.getByRole("button", { name: "删除项目 生活", exact: true }).click();
+  await expect(manager).not.toContainText("生活");
+  await manager.getByRole("button", { name: "关闭管理项目", exact: true }).click();
+
+  // Dragging a todo straight onto another project's quadrant moves it there,
+  // with no picker opened.
+  const materialRow = page.locator(`.todo-row[data-todo-id="${material.id}"]`);
+  const urgentNotImportant = page.locator('.todo-project[aria-label="客户支持"] .todo-quadrant-card[aria-label^="紧急不重要"]');
+  await materialRow.dragTo(urgentNotImportant);
+  await expect(urgentNotImportant).toContainText("整理素材");
+  const afterDrag = await page.request.get(`${app.url}/api/v1/todos?status=all&limit=200`, { headers: auth })
+    .then((response) => response.json());
+  const moved = afterDrag.todos.find((item: { id: string }) => item.id === material.id);
+  expect(moved.project).toBe("客户支持");
+  expect(moved.quadrant).toBe("q3");
 });

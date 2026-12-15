@@ -17,6 +17,7 @@ import {
   normalizeTodoColorLabels,
   normalizeTodoId,
   normalizeTodoProject,
+  normalizeTodoProjectList,
   normalizeTodoQuadrant,
   TODO_COLOR_LABEL_MAX_LENGTH,
   type TodoQuadrant,
@@ -600,8 +601,85 @@ function writeTodoColorLabels(
   return normalized;
 }
 
-function normalizeTzOffset(raw: unknown): number {
-  if (raw === undefined || raw === null || raw === "") return 0;
+function readTodoProjects(store: Store, scope: string): string[] {
+  const settings = store.record(scope, "workspace_settings", "preferences");
+  return normalizeTodoProjectList(settings?.todo_projects);
+}
+
+function writeTodoProjects(store: Store, scope: string, projects: readonly string[]): string[] {
+  const normalized = normalizeTodoProjectList(projects);
+  const current = store.record(scope, "workspace_settings", "preferences") ?? {};
+  store.put(scope, "workspace_settings", "preferences", { ...current, todo_projects: normalized });
+  return normalized;
+}
+
+/** A project a todo takes on is remembered in the person's project list, so
+ *  it can be chosen again without typing it and managed from the panel. */
+function rememberTodoProject(store: Store, scope: string, name: string | undefined): void {
+  if (!name) return;
+  const current = readTodoProjects(store, scope);
+  if (current.includes(name) || current.length >= 200) return;
+  writeTodoProjects(store, scope, [...current, name]);
+}
+
+const updateTodoProjectsSchema = z.object({
+  /** The full list, in order; omitted keeps the current list (with renames/clears applied). */
+  projects: z.array(z.string().max(120)).max(200).optional(),
+  rename: z.object({ from: z.string().min(1).max(120), to: z.string().min(1).max(120) }).strict().optional(),
+  clear: z.array(z.string().min(1).max(120)).max(200).optional(),
+}).strict();
+
+export function updatePersonalTodoProjects(
+  store: Store,
+  who: Actor,
+  rawInput: unknown,
+): { projects: string[]; renamed: number; cleared: number } {
+  const input = updateTodoProjectsSchema.parse(rawInput ?? {});
+  const scope = requirePersonalScope(store, who, true);
+  const nowIso = currentTime();
+  const author = asAuthor(who);
+  const renameFrom = normalizeTodoProject(input.rename?.from);
+  const renameTo = normalizeTodoProject(input.rename?.to);
+  if (input.rename && (!renameFrom || !renameTo)) fail(400, "重命名需要有效的原项目名与新项目名。", "bad_request");
+  if (renameFrom && renameFrom === renameTo) fail(400, "新旧项目名相同。", "bad_request");
+  const clearNames = normalizeTodoProjectList(input.clear);
+  const clearSet = new Set(clearNames);
+  return store.transaction(() => {
+    let next = input.projects !== undefined ? normalizeTodoProjectList(input.projects) : readTodoProjects(store, scope);
+    if (input.projects === undefined) {
+      if (renameFrom && renameTo) next = next.map((name) => (name === renameFrom ? renameTo : name));
+      next = next.filter((name) => !clearSet.has(name));
+    }
+    if (renameTo && !next.includes(renameTo)) next.push(renameTo);
+    next = normalizeTodoProjectList(next);
+
+    let renamed = 0;
+    let cleared = 0;
+    const rows = store.all(
+      "SELECT id,value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
+      scope,
+    );
+    for (const row of rows) {
+      const value = JSON.parse(String(row.value)) as Row;
+      const project = normalizeTodoProject(value.project);
+      if (!project) continue;
+      let target: string | undefined = project;
+      if (renameFrom && renameTo && project === renameFrom) target = renameTo;
+      if (target && clearSet.has(target)) target = undefined;
+      if (target === project) continue;
+      const nextRow: Row = { ...value, updated_at: nowIso, updated_by: author };
+      if (target) nextRow.project = target;
+      else delete nextRow.project;
+      store.put(scope, "pages", String(row.id), nextRow);
+      if (renameFrom && renameTo && project === renameFrom && target === renameTo) renamed += 1;
+      else if (!target) cleared += 1;
+    }
+    writeTodoProjects(store, scope, next);
+    return { projects: next, renamed, cleared };
+  });
+}
+
+function normalizeTzOffset(raw: unknown): number {  if (raw === undefined || raw === null || raw === "") return 0;
   const num = Number(raw);
   if (!Number.isInteger(num) || num < -840 || num > 840) {
     fail(400, "tzOffset 参数无效。", "bad_request");
@@ -849,7 +927,10 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
     if (completedAt) page.completed_at = completedAt;
     if (dueAt) page.due_at = dueAt;
     const project = normalizeTodoProject(input.project);
-    if (project) page.project = project;
+    if (project) {
+      page.project = project;
+      rememberTodoProject(store, scope, project);
+    }
     const quadrant = normalizeTodoQuadrant(input.quadrant);
     if (quadrant) page.quadrant = quadrant;
     if (source) {
@@ -979,8 +1060,12 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
 
     if (input.project !== undefined) {
       const project = normalizeTodoProject(input.project);
-      if (project) page.project = project;
-      else delete page.project;
+      if (project) {
+        page.project = project;
+        rememberTodoProject(store, scope, project);
+      } else {
+        delete page.project;
+      }
     }
     if (input.quadrant !== undefined) {
       const quadrant = normalizeTodoQuadrant(input.quadrant);
@@ -1115,6 +1200,10 @@ export function attachTodos(app: Express, store: Store, actor: (req: Request) =>
 
   app.put("/api/v1/todos/colors", (req, res) => {
     res.json(updatePersonalTodoColorLabels(store, actor(req), req.body));
+  });
+
+  app.put("/api/v1/todos/projects", (req, res) => {
+    res.json(updatePersonalTodoProjects(store, actor(req), req.body));
   });
 
   app.post("/api/v1/todos", (req, res) => {

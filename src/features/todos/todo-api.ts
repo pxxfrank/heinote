@@ -210,6 +210,17 @@ export function updateTodoColorLabels(
   });
 }
 
+export function updateTodoProjects(input: {
+  projects?: string[];
+  rename?: { from: string; to: string };
+  clear?: string[];
+}): Promise<{ projects: string[]; renamed: number; cleared: number }> {
+  return request<{ projects: string[]; renamed: number; cleared: number }>("/api/v1/todos/projects", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
 export function restoreTodo(todoId: string): Promise<TodoDto> {
   return request<TodoDto>(`/api/v1/todos/${encodeURIComponent(todoId)}/restore`, {
     method: "POST",

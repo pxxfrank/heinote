@@ -102,6 +102,33 @@ test("todos carry a project and a four-quadrant place, and can be filtered by ei
   const urgentNotImportant = ok(await agent.request("/todos?status=all&quadrant=q3"));
   assert.deepEqual(urgentNotImportant.todos.map((item: Json) => item.id), [ticket.id]);
 
+  // A project a todo takes on joins the person's project list, to be picked
+  // and managed later.
+  const preferences = ok(await f.browser.request("/api/records/personal/workspace_settings?ids=preferences"));
+  assert.deepEqual(preferences.find((row: Json) => row.id === "preferences")?.value.todo_projects, ["产品发布", "客户支持"]);
+
+  // Managing the list: a rename follows every todo, a removal unfiles it.
+  const renamedProjects = ok(await agent.request("/todos/projects", {
+    method: "PUT",
+    body: { projects: ["发布", "客户支持"], rename: { from: "产品发布", to: "发布" } },
+  }));
+  assert.equal(renamedProjects.renamed, 2);
+  assert.deepEqual(renamedProjects.projects, ["发布", "客户支持"]);
+  assert.equal((await agent.todo(announce.id)).project, "发布");
+  assert.equal((await agent.todo(material.id)).project, "发布");
+  const removedProjects = ok(await agent.request("/todos/projects", {
+    method: "PUT",
+    body: { projects: ["客户支持"], clear: ["发布"] },
+  }));
+  assert.equal(removedProjects.cleared, 2);
+  assert.equal((await agent.todo(announce.id)).project, null);
+  assert.equal((await agent.todo(material.id)).project, null);
+  const badRename = await agent.request("/todos/projects", {
+    method: "PUT",
+    body: { projects: ["客户支持"], rename: { from: "", to: "改名" } },
+  });
+  assert.equal(badRename.status, 400, JSON.stringify(badRename.body));
+
   // Moving a todo between projects and quadrants, then clearing both.
   ok(await agent.request(`/todos/${announce.id}`, { method: "PATCH", body: { project: " 客户支持 ", quadrant: "q4" } }), 200);
   const moved = await agent.todo(announce.id);

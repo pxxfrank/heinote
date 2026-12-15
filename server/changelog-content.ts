@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.124",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复「项目四象限」视图中悬停时工具栏遮挡待办标题、影响文字输入的问题：操作按钮改为在标题下方单独一行显示。"
+      },
+      {
+        "category": "feature",
+        "text": "支持直接拖动待办到其它象限或项目：拖到象限卡片即改变四象限，拖到另一项目的象限会同时改变项目，拖到「未分象限」可移出四象限，无需再打开选择面板。"
+      },
+      {
+        "category": "feature",
+        "text": "新增「管理项目」面板：可以提前新增、重命名和删除项目；待办行只从已建好的项目中选择，不再现场新建。重命名会同步所有待办，删除项目会把对应待办转为未分项目。"
+      }
+    ]
+  },
+  {
     "version": "0.1.123",
     "date": "2026-12-15",
     "items": [
