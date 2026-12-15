@@ -1,4 +1,4 @@
-import { COLOR_NAMES } from "../../schema";
+import { COLOR_NAMES, TODO_QUADRANTS } from "../../schema";
 import { inlinePlainText } from "./inline-content";
 import { replaceInTitle, titleRuns } from "./title";
 import type { ColorName, InlineContent } from "./types";
@@ -84,6 +84,44 @@ export function todoColorDisplayName(
 ): string {
   const custom = labels?.[color]?.trim();
   return custom || TODO_COLOR_DEFAULT_NAMES[color];
+}
+
+export type TodoQuadrant = typeof TODO_QUADRANTS[number];
+
+/** What each quadrant of the four-quadrant view is called, and what it asks of
+ *  the person. q1 important & urgent, q2 important, q3 urgent, q4 neither. */
+export const TODO_QUADRANT_OPTIONS: ReadonlyArray<{
+  id: TodoQuadrant;
+  label: string;
+  hint: string;
+}> = [
+  { id: "q1", label: "重要且紧急", hint: "马上做" },
+  { id: "q2", label: "重要不紧急", hint: "计划做" },
+  { id: "q3", label: "紧急不重要", hint: "授权做" },
+  { id: "q4", label: "不重要不紧急", hint: "少做" },
+];
+
+export const TODO_PROJECT_MAX_LENGTH = 120;
+
+export function isTodoQuadrant(raw: unknown): raw is TodoQuadrant {
+  return typeof raw === "string" && (TODO_QUADRANTS as readonly string[]).includes(raw);
+}
+
+/** A todo's quadrant as it is kept, or undefined when it is in none. */
+export function normalizeTodoQuadrant(raw: unknown): TodoQuadrant | undefined {
+  return isTodoQuadrant(raw) ? raw : undefined;
+}
+
+/** A project name as it is kept: trimmed, never empty, at most 120 characters. */
+export function normalizeTodoProject(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, TODO_PROJECT_MAX_LENGTH);
+}
+
+export function todoQuadrantLabel(quadrant: TodoQuadrant | null | undefined): string {
+  return TODO_QUADRANT_OPTIONS.find((option) => option.id === quadrant)?.label ?? "";
 }
 
 export interface TodoMarkdownItem {

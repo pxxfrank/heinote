@@ -40,6 +40,10 @@ export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading
 export const COLOR_NAMES = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"] as const;
 export const CONTENT_COLORS = [...COLOR_NAMES, ...COLOR_NAMES.map((name) => `${name}_background` as const)];
 
+/** The four quadrants of importance and urgency a personal todo can be put in:
+ *  q1 important & urgent, q2 important, q3 urgent, q4 neither. */
+export const TODO_QUADRANTS = ["q1", "q2", "q3", "q4"] as const;
+
 /** The gradients a page's cover may be (features/editor/page-decoration.ts). */
 export const COVER_IDS = ["slate", "dawn", "moss", "tide", "orchid", "clay", "ink", "paper"] as const;
 
@@ -367,6 +371,10 @@ export default schema({
         source_page_id: t.id().optional(),
         /** That page's to-do line: the block it stays in step with. */
         source_block_id: t.string(256).optional(),
+        /** The project a personal todo belongs to, as typed; unset when it has none. */
+        project: t.string(120).optional(),
+        /** Where a personal todo stands in the four-quadrant view; unset when not placed. */
+        quadrant: t.choice(...TODO_QUADRANTS).optional(),
         /** Ordered unique page IDs linked to a personal todo item. */
         linked_page_ids: t.list(t.string()).optional(),
         /** Manual sort order among active personal todo items. */

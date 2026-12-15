@@ -382,16 +382,17 @@ POST /api/v1/pages/:id/copy
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/todos` | 列出个人待办、统计（`counts`）、已完成日期树（`days`）与颜色类型名（`colorLabels`） |
-| POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`color`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt`、`dueAt`，或用 `sourcePageId` + `sourceBlockId` 从文档/闪念的待办行创建 |
-| PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、背景色（`color`）、置顶、排序、完成状态/补录时间或到期时间（`dueAt`） |
+| POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`color`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt`、`dueAt`、`project`、`quadrant`，或用 `sourcePageId` + `sourceBlockId` 从文档/闪念的待办行创建 |
+| PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、背景色（`color`）、置顶、排序、完成状态/补录时间、到期时间（`dueAt`）、所属项目（`project`）或四象限（`quadrant`） |
 | PUT | `/todos/colors` | 设置或清空个人待办颜色类型名称 `{ labels }` |
 | DELETE | `/todos/:id` | 默认软删进回收站；传 `?permanent=true` 彻底删除 |
 | POST | `/todos/:id/restore` | 从回收站恢复待办 |
 
 筛选与时间约定：
 
-- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页或正文提及筛选）、`color`（`gray|brown|orange|yellow|green|blue|purple|pink|red` 或 `none` 筛选无色）、`q`（按标题、备注、附件文件名或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200），并一并返回 `colorLabels`（`{ [color]: "类型名" }`）。
-- 返回的每条待办包含 `title`、`titleContent`（保留标题内链接的 `InlineContent`）、`note`（纯文本投影）、`noteMarkdown`（Markdown 投影）、`blockTree`（完整正文块树）、`color`（9 色名或 `null`）与 `attachments`（提取自块树的图片与文件附件列表）。
+- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页或正文提及筛选）、`color`（`gray|brown|orange|yellow|green|blue|purple|pink|red` 或 `none` 筛选无色）、`project`（按项目名筛选）、`quadrant`（`q1` / `q2` / `q3` / `q4` 按四象限筛选）、`q`（按标题、备注、附件文件名或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200），并一并返回 `colorLabels`（`{ [color]: "类型名" }`）。
+- 返回的每条待办包含 `title`、`titleContent`（保留标题内链接的 `InlineContent`）、`note`（纯文本投影）、`noteMarkdown`（Markdown 投影）、`blockTree`（完整正文块树）、`color`（9 色名或 `null`）、`project`（或 `null`）、`quadrant`（`q1`…`q4` 或 `null`）与 `attachments`（提取自块树的图片与文件附件列表）。
+- **项目与四象限**：`project` 是待办所属项目的名称（自由文本，最长 120 字符，首尾空白忽略；传 `null` 或空串清除/视为未分项目）；`quadrant` 是待办在四象限中的位置：`q1` 重要且紧急、`q2` 重要不紧急、`q3` 紧急不重要、`q4` 不重要不紧急（传 `null` 或 `""` 清除，非法值返回 400）。网页端的「项目四象限」视图把进行中的待办先按 `project` 分档，再在每个项目内按四个 `quadrant` 排成 2×2 分区；未放象限的待办列在该项目下方的「未分象限」。项目与象限只属于待办本身，不写回来源页面。
 - `POST /todos` 与 `PATCH /todos/:id` 中的 `color` 支持 9 种内容背景色（`gray|brown|orange|yellow|green|blue|purple|pink|red`）；更新时传 `null` 或 `""` 可清除背景色。`PUT /todos/colors` 接受 `{ labels: { [color]: "名称" | null } }` 合并更新（传 `null` 或空串清除对应自定义名称）。
 - `POST /todos` 与 `PATCH /todos/:id` 中的 `note` 按与页面/闪念相同的 Markdown 规则解析（支持链接、格式、子清单及 `/api/v1/files/personal?path=...` 图片/文件引用）；`note` 与 `blockTree` 互斥；`attachments` 支持任意已上传的个人空间图片或文件附件。仅传 `attachments` 或 `note` 创建待办时，标题可省略（服务端自动生成兜底标题）。
 - 完成时间 `completedAt` 为 ISO 时间戳；设为已完成未传 `completedAt` 时由服务端记录当前时间；传 `completed: false` 或 `completedAt: null` 则退回未完成。

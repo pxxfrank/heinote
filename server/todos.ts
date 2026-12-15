@@ -1,6 +1,6 @@
 import type { Express, Request } from "express";
 import { z } from "zod";
-import { COLOR_NAMES } from "../schema.ts";
+import { COLOR_NAMES, TODO_QUADRANTS } from "../schema.ts";
 import { linkifyContent } from "../src/core/autolink.ts";
 import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
@@ -16,7 +16,10 @@ import {
   normalizeTodoColor,
   normalizeTodoColorLabels,
   normalizeTodoId,
+  normalizeTodoProject,
+  normalizeTodoQuadrant,
   TODO_COLOR_LABEL_MAX_LENGTH,
+  type TodoQuadrant,
 } from "../src/core/todos.ts";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
@@ -57,6 +60,10 @@ export interface TodoDto {
   sourcePageId: string | null;
   sourceBlockId: string | null;
   sourcePage: TodoLinkedPageDto | null;
+  /** The project it is filed under, or null. */
+  project: string | null;
+  /** Its quadrant of importance and urgency, or null when not placed. */
+  quadrant: TodoQuadrant | null;
   completed: boolean;
   completedAt: string | null;
   archived: boolean;
@@ -91,6 +98,10 @@ export interface ListPersonalTodosOptions {
   to?: string;
   pageId?: string;
   color?: ColorName | "none";
+  /** Only todos filed under this project. */
+  project?: string;
+  /** Only todos placed in this quadrant. */
+  quadrant?: TodoQuadrant;
   q?: string;
   tzOffset?: number;
   limit?: number;
@@ -511,6 +522,8 @@ function serializeTodo(
     sourcePageId: typeof row.source_page_id === "string" && row.source_page_id ? row.source_page_id : null,
     sourceBlockId: typeof row.source_block_id === "string" && row.source_block_id ? row.source_block_id : null,
     sourcePage: resolveSourcePage(store, who, typeof row.source_page_id === "string" && row.source_page_id ? row.source_page_id : null),
+    project: normalizeTodoProject(row.project) ?? null,
+    quadrant: normalizeTodoQuadrant(row.quadrant) ?? null,
     completed: Boolean(completedAt),
     completedAt,
     archived: Boolean(row.archived),
@@ -541,6 +554,10 @@ const createTodoSchema = z.object({
   /** The page and its to-do line this todo is made from. */
   sourcePageId: z.string().min(1).max(256).optional(),
   sourceBlockId: z.string().min(1).max(256).optional(),
+  /** The project it is filed under; empty or null clears it. */
+  project: z.string().max(120).nullable().optional(),
+  /** Its quadrant (q1 important & urgent, q2 important, q3 urgent, q4 neither); null clears it. */
+  quadrant: z.union([z.enum(TODO_QUADRANTS), z.literal("")]).nullable().optional(),
   spaceId: z.string().min(1).max(256).optional(),
   scope: z.string().min(1).max(256).optional(),
 }).strict();
@@ -558,6 +575,8 @@ const updateTodoSchema = z.object({
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
   dueAt: z.string().min(10).max(64).nullable().optional(),
+  project: z.string().max(120).nullable().optional(),
+  quadrant: z.union([z.enum(TODO_QUADRANTS), z.literal("")]).nullable().optional(),
 }).strict();
 
 const updateTodoColorLabelsSchema = z.object({
@@ -610,6 +629,13 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
   if (rawColorFilter) {
     if (rawColorFilter === "none" || isTodoColor(rawColorFilter)) colorFilter = rawColorFilter;
     else fail(400, "color 参数无效。", "bad_request");
+  }
+  const projectFilter = normalizeTodoProject(options.project);
+  const rawQuadrant = options.quadrant !== undefined ? String(options.quadrant).trim() : "";
+  let quadrantFilter: TodoQuadrant | undefined;
+  if (rawQuadrant) {
+    quadrantFilter = normalizeTodoQuadrant(rawQuadrant);
+    if (!quadrantFilter) fail(400, "quadrant 参数无效，应为 q1、q2、q3 或 q4。", "bad_request");
   }
   const q = options.q ? fold(options.q.trim()) : "";
   const limit = Math.min(Math.max(Number(options.limit) || 100, 1), 200);
@@ -687,6 +713,14 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
       const c = normalizeTodoColor(row.color);
       return colorFilter === "none" ? !c : c === colorFilter;
     });
+  }
+
+  if (projectFilter) {
+    pool = pool.filter((row) => normalizeTodoProject(row.project) === projectFilter);
+  }
+
+  if (quadrantFilter) {
+    pool = pool.filter((row) => normalizeTodoQuadrant(row.quadrant) === quadrantFilter);
   }
 
   if (q) {
@@ -814,6 +848,10 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
     if (linkedPageIds.length) page.linked_page_ids = linkedPageIds;
     if (completedAt) page.completed_at = completedAt;
     if (dueAt) page.due_at = dueAt;
+    const project = normalizeTodoProject(input.project);
+    if (project) page.project = project;
+    const quadrant = normalizeTodoQuadrant(input.quadrant);
+    if (quadrant) page.quadrant = quadrant;
     if (source) {
       page.source_page_id = source.pageId;
       page.source_block_id = source.blockId;
@@ -843,6 +881,8 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
     && input.completed === undefined
     && input.completedAt === undefined
     && input.dueAt === undefined
+    && input.project === undefined
+    && input.quadrant === undefined
   ) {
     fail(400, "没有要修改的内容。", "bad_request");
   }
@@ -935,6 +975,17 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
       const due = input.dueAt === null ? undefined : parseIsoTimestamp(input.dueAt);
       if (due) page.due_at = due;
       else delete page.due_at;
+    }
+
+    if (input.project !== undefined) {
+      const project = normalizeTodoProject(input.project);
+      if (project) page.project = project;
+      else delete page.project;
+    }
+    if (input.quadrant !== undefined) {
+      const quadrant = normalizeTodoQuadrant(input.quadrant);
+      if (quadrant) page.quadrant = quadrant;
+      else delete page.quadrant;
     }
 
     page.updated_at = nowIso;
@@ -1054,10 +1105,12 @@ export function attachTodos(app: Express, store: Store, actor: (req: Request) =>
     const to = typeof req.query.to === "string" ? req.query.to : undefined;
     const pageId = typeof req.query.pageId === "string" ? req.query.pageId : undefined;
     const color = typeof req.query.color === "string" ? (req.query.color as ListPersonalTodosOptions["color"]) : undefined;
+    const project = typeof req.query.project === "string" ? req.query.project : undefined;
+    const quadrant = typeof req.query.quadrant === "string" ? (req.query.quadrant as ListPersonalTodosOptions["quadrant"]) : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const tzOffset = req.query.tzOffset !== undefined ? Number(req.query.tzOffset) : undefined;
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
-    res.json(listPersonalTodos(store, who, { space, status, date, from, to, pageId, color, q, tzOffset, limit }));
+    res.json(listPersonalTodos(store, who, { space, status, date, from, to, pageId, color, project, quadrant, q, tzOffset, limit }));
   });
 
   app.put("/api/v1/todos/colors", (req, res) => {

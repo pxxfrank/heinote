@@ -1,4 +1,5 @@
 import type { BlockTree, ColorName, InlineContent, StoredFile } from "../../core/types";
+import type { TodoQuadrant } from "../../core/todos";
 import { request } from "../../platform/http";
 
 export interface TodoLinkedPageDto {
@@ -27,6 +28,10 @@ export interface TodoDto {
   sourcePageId: string | null;
   sourceBlockId: string | null;
   sourcePage: TodoLinkedPageDto | null;
+  /** The project it is filed under, or null. */
+  project: string | null;
+  /** Its quadrant of importance and urgency, or null when not placed. */
+  quadrant: TodoQuadrant | null;
   completed: boolean;
   completedAt: string | null;
   archived: boolean;
@@ -66,6 +71,8 @@ export interface ListTodosOptions {
   to?: string;
   pageId?: string;
   color?: ColorName | "none";
+  project?: string;
+  quadrant?: TodoQuadrant;
   q?: string;
   tzOffset?: number;
   limit?: number;
@@ -81,6 +88,8 @@ export function listTodos(options: ListTodosOptions = {}): Promise<TodoListRespo
   if (options.to) params.set("to", options.to);
   if (options.pageId) params.set("pageId", options.pageId);
   if (options.color) params.set("color", options.color);
+  if (options.project) params.set("project", options.project);
+  if (options.quadrant) params.set("quadrant", options.quadrant);
   if (options.q) params.set("q", options.q);
   const tzOffset = options.tzOffset ?? new Date().getTimezoneOffset();
   params.set("tzOffset", String(tzOffset));
@@ -106,6 +115,8 @@ export function createTodo(input: {
   dueAt?: string | null;
   sourcePageId?: string;
   sourceBlockId?: string;
+  project?: string | null;
+  quadrant?: TodoQuadrant | null;
 }): Promise<TodoDto> {
   return request<TodoDto>("/api/v1/todos", {
     method: "POST",
@@ -128,6 +139,8 @@ export function updateTodo(
     completed?: boolean;
     completedAt?: string | null;
     dueAt?: string | null;
+    project?: string | null;
+    quadrant?: TodoQuadrant | null;
   },
 ): Promise<TodoDto> {
   return request<TodoDto>(`/api/v1/todos/${encodeURIComponent(todoId)}`, {

@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { COLOR_NAMES, COVER_IDS } from "../schema.ts";
+import { COLOR_NAMES, COVER_IDS, TODO_QUADRANTS } from "../schema.ts";
 import { pageName } from "../src/core/block-tree.ts";
 import { inTrash, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage } from "../src/core/types.ts";
@@ -202,6 +202,8 @@ const saveTodoArgsSchema = z.object({
   dueAt: z.string().min(10).max(64).nullable().optional(),
   sourcePageId: z.string().min(1).max(256).optional(),
   sourceBlockId: z.string().min(1).max(256).optional(),
+  project: z.string().max(120).nullable().optional(),
+  quadrant: z.union([z.enum(TODO_QUADRANTS), z.literal("")]).nullable().optional(),
 }).strict();
 
 const saveMemoArgsSchema = z.object({
@@ -779,7 +781,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "save_todo",
-    description: "新建个人空间极简待办（不传 todoId 时需提供 title、note、attachments，或用 sourcePageId + sourceBlockId 指向文档/闪念里的待办行），或更新已有待办（传 todoId）的标题、富文本/Markdown 备注、附件、关联页面、置顶、排序、完成状态/补录时间与到期时间（dueAt）。与页面待办行链接的待办会与那一行双向同步。",
+    description: "新建个人空间极简待办（不传 todoId 时需提供 title、note、attachments，或用 sourcePageId + sourceBlockId 指向文档/闪念里的待办行），或更新已有待办（传 todoId）的标题、富文本/Markdown 备注、附件、关联页面、置顶、排序、完成状态/补录时间、到期时间（dueAt）、所属项目（project）或四象限（quadrant：q1 重要且紧急/q2 重要不紧急/q3 紧急不重要/q4 不重要不紧急）。与页面待办行链接的待办会与那一行双向同步。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
@@ -815,6 +817,8 @@ const TOOLS: ToolDefinition[] = [
         },
         sourcePageId: { type: "string", description: "可选：文档或闪念页面 ID；与 sourceBlockId 一起从该页的待办行创建并双向同步" },
         sourceBlockId: { type: "string", description: "可选：来源页中的待办行（kind=todo 的块）ID" },
+        project: { type: ["string", "null"], description: "可选：所属项目名（按项目分档）；传 null 或空串清除" },
+        quadrant: { type: ["string", "null"], description: "可选：四象限 q1 重要且紧急 / q2 重要不紧急 / q3 紧急不重要 / q4 不重要不紧急；传 null 清除" },
       },
     },
     execute(store, who, rawArgs) {
@@ -843,6 +847,8 @@ const TOOLS: ToolDefinition[] = [
         ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
         ...(input.sourcePageId !== undefined ? { sourcePageId: input.sourcePageId } : {}),
         ...(input.sourceBlockId !== undefined ? { sourceBlockId: input.sourceBlockId } : {}),
+        ...(input.project !== undefined ? { project: input.project } : {}),
+        ...(input.quadrant !== undefined ? { quadrant: input.quadrant } : {}),
       });
     },
   },

@@ -10,8 +10,11 @@ import {
   Copy,
   FilePlus2,
   FileText,
+  FolderKanban,
+  Grid2x2,
   GripVertical,
   Image as ImageIcon,
+  List,
   ListTodo,
   Palette,
   Paperclip,
@@ -67,8 +70,11 @@ import {
   TODO_COLOR_DEFAULT_NAMES,
   TODO_COLOR_LABEL_MAX_LENGTH,
   TODO_COLORS,
+  TODO_QUADRANT_OPTIONS,
   todoColorDisplayName,
+  todoQuadrantLabel,
   type InlineMentionTrigger,
+  type TodoQuadrant,
 } from "../../core/todos";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
 import { useAnchoredPosition, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -95,6 +101,7 @@ import {
   type TodoDto,
   type TodoLinkedPageDto,
 } from "./todo-api";
+import { TodoProjectPicker, TodoQuadrantPicker } from "./TodoMetaPickers";
 import "./todos.css";
 
 interface PageOption {
@@ -896,6 +903,9 @@ interface TodoRowProps {
   onSaveTitle(todo: TodoDto, nextTitleContent: InlineContent): Promise<void>;
   onSaveDetail(todo: TodoDto, nextTree: BlockTree): Promise<void>;
   onSaveDue(todo: TodoDto, dueAt: string | null): Promise<void>;
+  onSaveProject(todo: TodoDto, project: string | null): Promise<void>;
+  onSaveQuadrant(todo: TodoDto, quadrant: TodoQuadrant | null): Promise<void>;
+  projectOptions: readonly string[];
   onAttachFilesToTodo(todo: TodoDto, files: File[], baseTree?: BlockTree): Promise<void>;
   onToggleComplete(todo: TodoDto): Promise<void>;
   onTogglePin(todo: TodoDto): Promise<void>;
@@ -932,6 +942,9 @@ function TodoRow({
   onSaveTitle,
   onSaveDetail,
   onSaveDue,
+  onSaveProject,
+  onSaveQuadrant,
+  projectOptions,
   onAttachFilesToTodo,
   onToggleComplete,
   onTogglePin,
@@ -968,6 +981,8 @@ function TodoRow({
   const [dragOverPos, setDragOverPos] = useState<"before" | "after" | null>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
   const [dueAnchor, setDueAnchor] = useState<AnchorRect | null>(null);
+  const [projectAnchor, setProjectAnchor] = useState<AnchorRect | null>(null);
+  const [quadrantAnchor, setQuadrantAnchor] = useState<AnchorRect | null>(null);
   const dueOverdue = Boolean(todo.dueAt) && !todo.completed && isTodoDueOverdue(todo.dueAt);
   const [rowMention, setRowMention] = useState<InlineMentionTrigger | null>(null);
   const [rowMentionDismissedAt, setRowMentionDismissedAt] = useState<number | null>(null);
@@ -1503,6 +1518,37 @@ function TodoRow({
                 })}
               </span>
             ) : null}
+
+            {todo.project || todo.quadrant ? (
+              <span className="todo-row__chips">
+                {todo.project ? (
+                  <button
+                    type="button"
+                    className="todo-meta-chip todo-meta-chip--project"
+                    data-pop-group={`todo-project-${todo.id}`}
+                    title={`项目：${todo.project}（点击修改）`}
+                    aria-label={`项目 ${todo.project}，点击修改`}
+                    onClick={(event) => setProjectAnchor(rectOf(event.currentTarget))}
+                  >
+                    <FolderKanban size={11} aria-hidden="true" />
+                    <span>{todo.project}</span>
+                  </button>
+                ) : null}
+                {todo.quadrant ? (
+                  <button
+                    type="button"
+                    className={`todo-meta-chip todo-meta-chip--quadrant todo-quadrant-${todo.quadrant}`}
+                    data-pop-group={`todo-quadrant-${todo.id}`}
+                    title={`四象限：${todoQuadrantLabel(todo.quadrant)}（点击修改）`}
+                    aria-label={`四象限 ${todoQuadrantLabel(todo.quadrant)}，点击修改`}
+                    onClick={(event) => setQuadrantAnchor(rectOf(event.currentTarget))}
+                  >
+                    <Grid2x2 size={11} aria-hidden="true" />
+                    <span>{todoQuadrantLabel(todo.quadrant)}</span>
+                  </button>
+                ) : null}
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -1571,6 +1617,26 @@ function TodoRow({
             </button>
             <button
               type="button"
+              className={`icon-btn icon-btn--sm ${todo.project ? "is-active" : ""}`}
+              data-pop-group={`todo-project-${todo.id}`}
+              aria-label={`设置项目 ${todo.title}`}
+              title={todo.project ? `项目：${todo.project}` : "设置项目"}
+              onClick={(event) => setProjectAnchor(rectOf(event.currentTarget))}
+            >
+              <FolderKanban size={13} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--sm ${todo.quadrant ? "is-active" : ""}`}
+              data-pop-group={`todo-quadrant-${todo.id}`}
+              aria-label={`设置四象限 ${todo.title}`}
+              title={todo.quadrant ? `四象限：${todoQuadrantLabel(todo.quadrant)}` : "设置四象限"}
+              onClick={(event) => setQuadrantAnchor(rectOf(event.currentTarget))}
+            >
+              <Grid2x2 size={13} />
+            </button>
+            <button
+              type="button"
               className="icon-btn icon-btn--sm"
               aria-label={expanded ? `收起备注 ${todo.title}` : `展开备注 ${todo.title}`}
               title={expanded ? "收起详情" : "编辑备注与附件"}
@@ -1622,6 +1688,24 @@ function TodoRow({
           </div>
         </div>
       </div>
+
+      <TodoProjectPicker
+        open={Boolean(projectAnchor)}
+        anchor={projectAnchor}
+        group={`todo-project-${todo.id}`}
+        value={todo.project}
+        projects={projectOptions}
+        onSave={(project) => { void onSaveProject(todo, project).finally(() => setProjectAnchor(null)); }}
+        onClose={() => setProjectAnchor(null)}
+      />
+      <TodoQuadrantPicker
+        open={Boolean(quadrantAnchor)}
+        anchor={quadrantAnchor}
+        group={`todo-quadrant-${todo.id}`}
+        value={todo.quadrant}
+        onSave={(quadrant) => { void onSaveQuadrant(todo, quadrant).finally(() => setQuadrantAnchor(null)); }}
+        onClose={() => setQuadrantAnchor(null)}
+      />
 
       {expanded ? (
         <div className="todo-row__drawer">
@@ -1717,6 +1801,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [days, setDays] = useState<TodoDaySummary[]>([]);
   const [colorLabels, setColorLabels] = useState<Partial<Record<ColorName, string>>>({});
   const [colorFilter, setColorFilter] = useState<"all" | "none" | ColorName>("all");
+  const [viewMode, setViewMode] = useState<"list" | "matrix">("list");
   const [draftColor, setDraftColor] = useState<ColorName | null>(null);
 
   const [draftTitleContent, setDraftTitleContent] = useState<InlineContent>([]);
@@ -1878,6 +1963,37 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     if (colorFilter === "none") return activeTodos.filter((item) => !item.color);
     return activeTodos.filter((item) => item.color === colorFilter);
   }, [activeTodos, colorFilter]);
+
+  /** The project names already in use, for the project picker's suggestions. */
+  const projectOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const item of todos) if (item.project) names.add(item.project);
+    return [...names].sort((left, right) => left.localeCompare(right, "zh-Hans-CN"));
+  }, [todos]);
+
+  /** The active todos under each project, each split into its four quadrants
+   *  (with the ones not put in a quadrant kept apart). */
+  const projectQuadrants = useMemo(() => {
+    const groups = new Map<string, Map<TodoQuadrant | "none", TodoDto[]>>();
+    for (const item of visibleActiveTodos) {
+      const key = item.project ?? "";
+      let matrix = groups.get(key);
+      if (!matrix) {
+        matrix = new Map<TodoQuadrant | "none", TodoDto[]>([
+          ["q1", []], ["q2", []], ["q3", []], ["q4", []], ["none", []],
+        ]);
+        groups.set(key, matrix);
+      }
+      matrix.get(item.quadrant ?? "none")?.push(item);
+    }
+    return [...groups.entries()]
+      .map(([name, matrix]) => ({ name, matrix }))
+      .sort((left, right) => {
+        if (!left.name) return 1;
+        if (!right.name) return -1;
+        return left.name.localeCompare(right.name, "zh-Hans-CN");
+      });
+  }, [visibleActiveTodos]);
 
   const todayDoneTodos = useMemo(
     () => todos.filter((t) => t.completed && t.completedAt && localDateKey(t.completedAt, tzOffset) === todayKey),
@@ -2166,6 +2282,26 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
+  const handleSaveProject = async (todo: TodoDto, project: string | null) => {
+    try {
+      const updated = await updateTodo(todo.id, { project });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "保存项目失败", "error");
+    }
+  };
+
+  const handleSaveQuadrant = async (todo: TodoDto, quadrant: TodoQuadrant | null) => {
+    try {
+      const updated = await updateTodo(todo.id, { quadrant });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "保存四象限失败", "error");
+    }
+  };
+
   const handleAttachFilesToTodo = useCallback(async (todo: TodoDto, files: File[], baseTree?: BlockTree) => {
     if (!files.length) return;
     const refusal = refuseFiles(files);
@@ -2381,6 +2517,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onSaveTitle={handleSaveTitle}
       onSaveDetail={handleSaveDetail}
       onSaveDue={handleSaveDue}
+      onSaveProject={handleSaveProject}
+      onSaveQuadrant={handleSaveQuadrant}
+      projectOptions={projectOptions}
       onAttachFilesToTodo={handleAttachFilesToTodo}
       onToggleComplete={handleToggleComplete}
       onTogglePin={handleTogglePin}
@@ -2510,6 +2649,30 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
               {mobile && filterPills ? (
                 <div className="todo-mobile-filters">{filterPills}</div>
               ) : null}
+
+              <div className="todo-view-bar">
+                <div className="todo-view-switch" role="group" aria-label="待办视图">
+                  <button
+                    type="button"
+                    className={`todo-view-switch__btn ${viewMode === "list" ? "is-active" : ""}`}
+                    aria-pressed={viewMode === "list"}
+                    onClick={() => setViewMode("list")}
+                  >
+                    <List size={13} aria-hidden="true" />
+                    <span>列表</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`todo-view-switch__btn ${viewMode === "matrix" ? "is-active" : ""}`}
+                    aria-pressed={viewMode === "matrix"}
+                    title="按项目分档，每个项目按四象限划分"
+                    onClick={() => setViewMode("matrix")}
+                  >
+                    <Grid2x2 size={13} aria-hidden="true" />
+                    <span>项目四象限</span>
+                  </button>
+                </div>
+              </div>
 
               <div
                 data-todo-color={draftColor ?? undefined}
@@ -2725,6 +2888,60 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
               {loading && !todos.length ? (
                 <div className="todo-empty">加载中…</div>
+              ) : viewMode === "matrix" && projectQuadrants.length ? (
+                <div className="todo-matrix" aria-label="按项目分档的四象限待办">
+                  {projectQuadrants.map(({ name, matrix }) => {
+                    const count = [...matrix.values()].reduce((sum, items) => sum + items.length, 0);
+                    const unplaced = matrix.get("none") ?? [];
+                    return (
+                      <section key={name || "__none"} className="todo-project" aria-label={name || "未分项目"}>
+                        <header className="todo-project__head">
+                          <span className="todo-project__name">
+                            <FolderKanban size={14} aria-hidden="true" />
+                            <span>{name || "未分项目"}</span>
+                          </span>
+                          <span className="todo-project__count">{count} 项</span>
+                        </header>
+                        <div className="todo-quadrants">
+                          {TODO_QUADRANT_OPTIONS.map((option) => {
+                            const items = matrix.get(option.id) ?? [];
+                            return (
+                              <section
+                                key={option.id}
+                                className={`todo-quadrant-card todo-quadrant-card--${option.id}`}
+                                aria-label={`${option.label} (${items.length})`}
+                              >
+                                <header className="todo-quadrant-card__head">
+                                  <span className="todo-quadrant-card__title">{option.label}</span>
+                                  <span className="todo-quadrant-card__hint">{option.hint}</span>
+                                  <span className="todo-quadrant-card__count">{items.length}</span>
+                                </header>
+                                {items.length ? (
+                                  <div className="todo-list todo-list--compact" role="list">
+                                    {items.map((todo) => renderRow(todo, false))}
+                                  </div>
+                                ) : (
+                                  <div className="todo-quadrant-card__empty">暂无待办</div>
+                                )}
+                              </section>
+                            );
+                          })}
+                        </div>
+                        {unplaced.length ? (
+                          <div className="todo-project__unplaced">
+                            <div className="todo-project__unplaced-head">
+                              <span>未分象限</span>
+                              <span>{unplaced.length}</span>
+                            </div>
+                            <div className="todo-list todo-list--compact" role="list">
+                              {unplaced.map((todo) => renderRow(todo, false))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </section>
+                    );
+                  })}
+                </div>
               ) : visibleActiveTodos.length ? (
                 <div className="todo-list" role="list" aria-label="进行中待办">
                   {visibleActiveTodos.map((todo) => renderRow(todo, true))}

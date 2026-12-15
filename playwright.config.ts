@@ -68,6 +68,7 @@ const FUNCTIONAL_SPECS = [
   "mcp-oauth-browser.test.ts",
   "pinned-versions-browser.test.ts",
   "todo-line-sync-browser.test.ts",
+  "todo-project-quadrant-browser.test.ts",
 ];
 
 const PERF_SPECS = [

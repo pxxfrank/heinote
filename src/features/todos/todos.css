@@ -1562,3 +1562,417 @@
     opacity: 1;
   }
 }
+
+/* ── Todo views: flat list, or projects each split into four quadrants ── */
+.todo-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: -6px;
+}
+
+.todo-view-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.todo-view-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.todo-view-switch__btn:hover {
+  color: var(--ink-2);
+  background: var(--fill-hover);
+}
+
+.todo-view-switch__btn.is-active {
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.todo-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.todo-project {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md, 12px);
+  background: var(--paper);
+}
+
+.todo-project__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.todo-project__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.todo-project__name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-project__count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-quadrants {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.todo-quadrant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: color-mix(in srgb, var(--todo-tint-blue) 26%, transparent);
+}
+
+.todo-quadrant-card--q1 {
+  border-color: color-mix(in srgb, var(--todo-tint-red) 55%, var(--hairline));
+  background: color-mix(in srgb, var(--todo-tint-red) 34%, transparent);
+}
+
+.todo-quadrant-card--q2 {
+  border-color: color-mix(in srgb, var(--todo-tint-blue) 55%, var(--hairline));
+  background: color-mix(in srgb, var(--todo-tint-blue) 30%, transparent);
+}
+
+.todo-quadrant-card--q3 {
+  border-color: color-mix(in srgb, var(--todo-tint-yellow) 65%, var(--hairline));
+  background: color-mix(in srgb, var(--todo-tint-yellow) 36%, transparent);
+}
+
+.todo-quadrant-card--q4 {
+  border-color: var(--hairline);
+  background: color-mix(in srgb, var(--todo-tint-gray) 30%, transparent);
+}
+
+.todo-quadrant-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.todo-quadrant-card__title {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.todo-quadrant-card__hint {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.todo-quadrant-card__count {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-quadrant-card__empty {
+  padding: 2px 2px 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.todo-project__unplaced {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.todo-project__unplaced-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* Rows inside a quadrant: tighter, with the action bar floating over the row
+   on hover instead of taking a full line of its own. */
+.todo-list--compact .todo-row__main {
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+.todo-list--compact .todo-row__title {
+  font-size: 13px;
+}
+
+.todo-list--compact .todo-row__time {
+  display: none;
+}
+
+.todo-list--compact .todo-row__actions {
+  display: none;
+}
+
+.todo-list--compact .todo-row:hover .todo-row__actions,
+.todo-list--compact .todo-row:focus-within .todo-row__actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  padding: 2px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: var(--paper);
+}
+
+/* Project and quadrant chips on a todo row. */
+.todo-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.todo-meta-chip:hover {
+  background: var(--fill-hover);
+}
+
+.todo-meta-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-meta-chip--project {
+  color: var(--ink-2);
+}
+
+.todo-meta-chip--quadrant.todo-quadrant-q1 {
+  border-color: color-mix(in srgb, var(--red) 30%, transparent);
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+  color: var(--red);
+}
+
+.todo-meta-chip--quadrant.todo-quadrant-q2 {
+  border-color: color-mix(in srgb, var(--blue) 30%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  color: var(--blue);
+}
+
+.todo-meta-chip--quadrant.todo-quadrant-q3 {
+  border-color: color-mix(in srgb, var(--orange) 32%, transparent);
+  background: color-mix(in srgb, var(--orange) 8%, transparent);
+  color: var(--orange);
+}
+
+.todo-meta-chip--quadrant.todo-quadrant-q4 {
+  border-color: var(--hairline);
+  background: var(--fill-hover);
+  color: var(--ink-3);
+}
+
+/* Project / quadrant pickers. */
+.todo-meta-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  width: min(280px, calc(100vw - 24px));
+}
+
+.todo-meta-pop__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.todo-meta-pop__input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink-3);
+}
+
+.todo-meta-pop__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.todo-meta-pop__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.todo-meta-pop__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.todo-meta-pop__option:hover {
+  background: var(--fill-hover);
+}
+
+.todo-meta-pop__option.is-selected {
+  border-color: var(--blue);
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.todo-meta-pop__option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-meta-pop__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.todo-meta-pop__clear {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+.todo-meta-pop__clear:hover {
+  color: var(--red);
+}
+
+.todo-quadrant-pop__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.todo-quadrant-pop__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.todo-quadrant-pop__cell:hover {
+  background: var(--fill-hover);
+}
+
+.todo-quadrant-pop__cell.is-selected {
+  border-color: var(--blue);
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.todo-quadrant-pop__label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.todo-quadrant-pop__hint {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.todo-quadrant-pop__cell.is-selected .todo-quadrant-pop__hint {
+  color: var(--blue);
+}
+
+@media (max-width: 640px) {
+  .todo-quadrants {
+    grid-template-columns: 1fr;
+  }
+
+  .todo-view-bar {
+    margin-top: 0;
+  }
+}

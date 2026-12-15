@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.123",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "feature",
+        "text": "待办支持按项目分档与四象限分区：每条待办可设置所属项目与重要/紧急程度；新增「项目四象限」视图，在每个项目内按重要且紧急、重要不紧急、紧急不重要、不重要不紧急四个象限排列，未分象限的待办单独列出。"
+      }
+    ]
+  },
+  {
     "version": "0.1.122",
     "date": "2026-12-14",
     "items": [
