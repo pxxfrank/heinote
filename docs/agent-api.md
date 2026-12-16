@@ -381,7 +381,7 @@ POST /api/v1/pages/:id/copy
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/todos` | 列出个人待办、统计（`counts`）、已完成日期树（`days`）与颜色类型名（`colorLabels`） |
+| GET | `/todos` | 列出个人待办、统计（`counts`）、按到期日统计的未完成视图数量（`dueCounts`）、已完成日期树（`days`）与颜色类型名（`colorLabels`） |
 | POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`color`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt`、`dueAt`、`project`、`quadrant`，或用 `sourcePageId` + `sourceBlockId` 从文档/闪念的待办行创建 |
 | PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、背景色（`color`）、置顶、排序、完成状态/补录时间、到期时间（`dueAt`）、所属项目（`project`）或四象限（`quadrant`） |
 | PUT | `/todos/colors` | 设置或清空个人待办颜色类型名称 `{ labels }` |
@@ -391,7 +391,8 @@ POST /api/v1/pages/:id/copy
 
 筛选与时间约定：
 
-- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页或正文提及筛选）、`color`（`gray|brown|orange|yellow|green|blue|purple|pink|red` 或 `none` 筛选无色）、`project`（按项目名筛选）、`quadrant`（`q1` / `q2` / `q3` / `q4` 按四象限筛选）、`q`（按标题、备注、附件文件名或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200），并一并返回 `colorLabels`（`{ [color]: "类型名" }`）。
+- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页或正文提及筛选）、`color`（`gray|brown|orange|yellow|green|blue|purple|pink|red` 或 `none` 筛选无色）、`project`（按项目名筛选）、`quadrant`（`q1` / `q2` / `q3` / `q4` 按四象限筛选）、`q`（按标题、备注、附件文件名或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200），并一并返回 `dueCounts` 与 `colorLabels`（`{ [color]: "类型名" }`）。
+- `dueCounts` 为 `{ today, overdue, tomorrow }`，按 `tzOffset` 的本地日期统计未完成待办：`today` 是到期日为今天、`overdue` 是到期日早于今天、`tomorrow` 是到期日为明天。界面据此展示「今日任务」「逾期任务」「明日规划」视图；到期日为明天的待办在次日自动计入今日任务。
 - 返回的每条待办包含 `title`、`titleContent`（保留标题内链接的 `InlineContent`）、`note`（纯文本投影）、`noteMarkdown`（Markdown 投影）、`blockTree`（完整正文块树）、`color`（9 色名或 `null`）、`project`（或 `null`）、`quadrant`（`q1`…`q4` 或 `null`）与 `attachments`（提取自块树的图片与文件附件列表）。
 - **项目与四象限**：`project` 是待办所属项目的名称（自由文本，最长 120 字符，首尾空白忽略；传 `null` 或空串清除/视为未分项目）；`quadrant` 是待办在四象限中的位置：`q1` 重要且紧急、`q2` 重要不紧急、`q3` 紧急不重要、`q4` 不重要不紧急（传 `null` 或 `""` 清除，非法值返回 400）。网页端的「项目四象限」视图把进行中的待办先按 `project` 分档，再在每个项目内按四个 `quadrant` 排成 2×2 分区；未放象限的待办列在该项目下方的「未分象限」。项目与象限只属于待办本身，不写回来源页面。
 - **项目清单**：个人项目清单保存在工作区偏好 `workspace_settings.todo_projects` 中（字符串数组，按顺序去重，最多 200 个）；`PUT /todos/projects` 接受 `{ projects?: string[], rename?: { from, to }, clear?: string[] }`：`projects` 传完整的新清单（省略则保留现有清单）；`rename` 把项目 `from` 改名为 `to` 并同步更新所有待办；`clear` 删除项目并把对应待办的 `project` 清空。返回 `{ projects, renamed, cleared }`。给待办写入新的 `project` 时也会自动记入该清单；网页端在「管理项目」面板中提前新增、重命名、删除项目，行内只从清单里选择，不再现场新建。

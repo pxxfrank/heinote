@@ -20,7 +20,9 @@ import {
   normalizeTodoProjectList,
   normalizeTodoQuadrant,
   TODO_COLOR_LABEL_MAX_LENGTH,
+  type TodoDueView,
   type TodoQuadrant,
+  todoDueViewOf,
 } from "../src/core/todos.ts";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
@@ -84,9 +86,16 @@ export interface TodoCounts {
   trashed: number;
 }
 
+export interface TodoDueCounts {
+  today: number;
+  overdue: number;
+  tomorrow: number;
+}
+
 export interface TodoListResponse {
   todos: TodoDto[];
   counts: TodoCounts;
+  dueCounts: TodoDueCounts;
   days: TodoDaySummary[];
   colorLabels: Partial<Record<ColorName, string>>;
 }
@@ -748,6 +757,14 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
     .sort((left, right) => right[0].localeCompare(left[0]))
     .map(([date, count]) => ({ date, count }));
 
+  const todayKey = localDateKey(new Date().toISOString(), tzOffset);
+  const dueCounts: Record<TodoDueView, number> = { today: 0, overdue: 0, tomorrow: 0 };
+  for (const row of activeRows) {
+    const dueAt = typeof row.due_at === "string" ? row.due_at : undefined;
+    const view = todoDueViewOf(dueAt, false, todayKey, tzOffset);
+    if (view) dueCounts[view] += 1;
+  }
+
   let pool: Row[];
   if (status === "trashed") {
     pool = [...trashedRows].sort((left, right) =>
@@ -819,7 +836,7 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
   const todos = sliced.map((row) =>
     serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf, who, store),
   );
-  return { todos, counts, days, colorLabels: readTodoColorLabels(store, scope) };
+  return { todos, counts, dueCounts, days, colorLabels: readTodoColorLabels(store, scope) };
 }
 
 export function readPersonalTodo(store: Store, who: Actor, todoId: string): TodoDto {

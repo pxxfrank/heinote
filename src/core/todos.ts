@@ -66,6 +66,27 @@ export function isTodoDueOverdue(iso: string | null | undefined, now: Date = new
   return Number.isFinite(ms) && ms < now.getTime();
 }
 
+/** The date-based views a to-do can appear in. A due day before today is
+ *  overdue; today and tomorrow are those local days. */
+export type TodoDueView = "today" | "overdue" | "tomorrow";
+
+/** The date view an unfinished to-do belongs to, if any. A completed to-do
+ *  or one with no due time belongs to none. */
+export function todoDueViewOf(
+  dueAt: string | null | undefined,
+  completed: boolean,
+  todayKey: string,
+  tzOffsetMinutes?: number,
+): TodoDueView | null {
+  if (completed || !dueAt) return null;
+  const dueKey = localDateKey(dueAt, tzOffsetMinutes);
+  if (!dueKey) return null;
+  if (dueKey === todayKey) return "today";
+  if (dueKey < todayKey) return "overdue";
+  if (dueKey === shiftCalendarDay(todayKey, 1)) return "tomorrow";
+  return null;
+}
+
 export function normalizeTodoColorLabels(raw: unknown): Partial<Record<ColorName, string>> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Partial<Record<ColorName, string>> = {};

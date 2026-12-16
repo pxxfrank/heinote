@@ -339,9 +339,12 @@ test("ITEM-73 mobile (390px): MobileDock todos pill, + composer focus, completio
   await row.getByRole("button", { name: /完成 手机记录极简待办/ }).click();
 
   // Open mobile completion log bottom sheet & switch to 今天
-  await main.getByRole("button", { name: "切换完成日志", exact: true }).click();
+  await main.getByRole("button", { name: "切换待办视图", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "待办视图与完成日志", exact: true });
   await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /今日任务/ })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /逾期任务/ })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /明日规划/ })).toBeVisible();
   await sheet.getByRole("button", { name: /今天/ }).click();
   await expect(main.locator(".todo-row", { hasText: "手机记录极简待办" })).toBeVisible();
 

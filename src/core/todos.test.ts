@@ -22,6 +22,7 @@ import {
   stripInlineMentionToken,
   TODO_COLORS,
   todoColorDisplayName,
+  todoDueViewOf,
 } from "./todos";
 
 const TZ_UTC8 = -480;
@@ -68,6 +69,20 @@ describe("core/todos", () => {
     expect(isTodoDueOverdue("2026-12-02T09:01:00.000Z", REF_NOW)).toBe(false);
     expect(isTodoDueOverdue(null, REF_NOW)).toBe(false);
     expect(isTodoDueOverdue("not-a-date", REF_NOW)).toBe(false);
+  });
+
+  it("places a to-do in today's, overdue or tomorrow's date view", () => {
+    const today = "2026-12-02";
+    expect(todoDueViewOf("2026-12-02T01:15:00.000Z", false, today, TZ_UTC8)).toBe("today");
+    // 2026-12-01 18:00 UTC is 2026-12-02 02:00 in UTC+8.
+    expect(todoDueViewOf("2026-12-01T18:00:00.000Z", false, today, TZ_UTC8)).toBe("today");
+    expect(todoDueViewOf("2026-12-02T15:30:00.000Z", false, today, TZ_UTC8)).toBe("today");
+    expect(todoDueViewOf("2026-12-01T01:15:00.000Z", false, today, TZ_UTC8)).toBe("overdue");
+    expect(todoDueViewOf("2026-12-03T01:15:00.000Z", false, today, TZ_UTC8)).toBe("tomorrow");
+    expect(todoDueViewOf("2026-12-04T01:15:00.000Z", false, today, TZ_UTC8)).toBeNull();
+    expect(todoDueViewOf("2026-12-02T01:15:00.000Z", true, today, TZ_UTC8)).toBeNull();
+    expect(todoDueViewOf(null, false, today, TZ_UTC8)).toBeNull();
+    expect(todoDueViewOf("not-a-date", false, today, TZ_UTC8)).toBeNull();
   });
 
   it("formats created timestamps with exact HH:mm for today, yesterday, same year, and prior year", () => {

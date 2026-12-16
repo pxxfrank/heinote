@@ -72,8 +72,10 @@ import {
   TODO_COLORS,
   TODO_QUADRANT_OPTIONS,
   todoColorDisplayName,
+  todoDueViewOf,
   todoQuadrantLabel,
   type InlineMentionTrigger,
+  type TodoDueView,
   type TodoQuadrant,
 } from "../../core/todos";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
@@ -99,9 +101,12 @@ import {
   uploadTodoFile,
   type TodoCounts,
   type TodoDaySummary,
+  type TodoDueCounts,
   type TodoDto,
   type TodoLinkedPageDto,
+  type TodoNavTarget,
 } from "./todo-api";
+import { useTodayKey } from "./useTodayKey";
 import { TodoProjectManager, TodoProjectPicker, TodoQuadrantPicker } from "./TodoMetaPickers";
 import "./todos.css";
 
@@ -273,6 +278,16 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
   const mo = String(dt.getUTCMonth() + 1).padStart(2, "0");
   const d = String(dt.getUTCDate()).padStart(2, "0");
   return `${y}-${mo}-${d}`;
+}
+
+const DUE_VIEW_TITLES: Record<TodoDueView, string> = {
+  today: "今日任务",
+  overdue: "逾期任务",
+  tomorrow: "明日规划",
+};
+
+function dueViewOfNav(nav: TodoNavTarget): TodoDueView | null {
+  return nav.kind === "today" || nav.kind === "overdue" || nav.kind === "tomorrow" ? nav.kind : null;
 }
 
 interface PagePickerPopoverProps {
@@ -1805,6 +1820,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [loading, setLoading] = useState(true);
   const [todos, setTodos] = useState<TodoDto[]>([]);
   const [counts, setCounts] = useState<TodoCounts>({ active: 0, completed: 0, trashed: 0 });
+  const [dueCounts, setDueCounts] = useState<TodoDueCounts>({ today: 0, overdue: 0, tomorrow: 0 });
   const [days, setDays] = useState<TodoDaySummary[]>([]);
   const [colorLabels, setColorLabels] = useState<Partial<Record<ColorName, string>>>({});
   const [colorFilter, setColorFilter] = useState<"all" | "none" | ColorName>("all");
@@ -1864,19 +1880,25 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   );
 
   const tzOffset = new Date().getTimezoneOffset();
-  const todayKey = localDateKey(new Date().toISOString(), tzOffset);
+  const todayKey = useTodayKey(tzOffset);
+  const dueViewKind = dueViewOfNav(todoNav);
 
   const loadData = useCallback(async (signal?: AbortSignal) => {
     try {
       const res =
-        todoNav.kind === "active"
-          ? await listTodos({ status: "all", limit: 200, ...(signal ? { signal } : {}) })
-          : todoNav.kind === "all-done"
-            ? await listTodos({ status: "completed", limit: 200, ...(signal ? { signal } : {}) })
-            : await listTodos({ status: "completed", date: todoNav.date, limit: 200, ...(signal ? { signal } : {}) });
+        dueViewOfNav(todoNav)
+          ? await listTodos({ status: "active", limit: 200, ...(signal ? { signal } : {}) })
+          : todoNav.kind === "active"
+            ? await listTodos({ status: "all", limit: 200, ...(signal ? { signal } : {}) })
+            : todoNav.kind === "all-done"
+              ? await listTodos({ status: "completed", limit: 200, ...(signal ? { signal } : {}) })
+              : todoNav.kind === "day"
+                ? await listTodos({ status: "completed", date: todoNav.date, limit: 200, ...(signal ? { signal } : {}) })
+                : await listTodos({ status: "completed", limit: 200, ...(signal ? { signal } : {}) });
       if (signal?.aborted) return;
       setTodos(res.todos);
       setCounts(res.counts);
+      setDueCounts(res.dueCounts ?? { today: 0, overdue: 0, tomorrow: 0 });
       setDays(res.days);
       setColorLabels(res.colorLabels ?? {});
     } catch {
@@ -1890,7 +1912,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     const controller = new AbortController();
     void loadData(controller.signal);
     return () => controller.abort();
-  }, [loadData, todoRefreshNonce]);
+  }, [loadData, todoRefreshNonce, todayKey]);
 
   const lastTodoFocusNonceRef = useRef(0);
   useEffect(() => {
@@ -1902,23 +1924,30 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
   useEffect(() => {
     if (!todoTarget) return;
-    if (todoTarget.completed && todoNav.kind === "active") {
-      const target = todos.find((item) => item.id === todoTarget.id);
-      if (target?.completed && target.completedAt && localDateKey(target.completedAt, tzOffset) === todayKey) {
-        setTodayDoneOpen(true);
-      } else if (!target) {
-        setTodoNav({ kind: "all-done" });
+    const target = todos.find((item) => item.id === todoTarget.id);
+    if (todoTarget.completed) {
+      if (todoNav.kind === "active") {
+        if (target?.completed && target.completedAt && localDateKey(target.completedAt, tzOffset) === todayKey) {
+          setTodayDoneOpen(true);
+        } else if (!target) {
+          setTodoNav({ kind: "all-done" });
+          return;
+        }
+      } else if (dueViewKind) {
+        setTodoNav({ kind: "active" });
         return;
       }
-    } else if (!todoTarget.completed && todoNav.kind !== "active") {
+    } else if (dueViewKind) {
+      if (!target || todoDueViewOf(target.dueAt, target.completed, todayKey, tzOffset) !== dueViewKind) {
+        setTodoNav({ kind: "active" });
+        return;
+      }
+    } else if (todoNav.kind !== "active") {
       setTodoNav({ kind: "active" });
       return;
-    } else if (!todoTarget.completed && todoNav.kind === "active" && colorFilter !== "all") {
-      const target = todos.find((item) => item.id === todoTarget.id);
-      if (target && (colorFilter === "none" ? target.color !== null : target.color !== colorFilter)) {
-        setColorFilter("all");
-        return;
-      }
+    } else if (colorFilter !== "all" && target && (colorFilter === "none" ? target.color !== null : target.color !== colorFilter)) {
+      setColorFilter("all");
+      return;
     }
 
     setHighlightId(todoTarget.id);
@@ -1931,9 +1960,13 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [colorFilter, setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
+  }, [colorFilter, dueViewKind, setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
 
   const activeTodos = useMemo(() => todos.filter((t) => !t.completed), [todos]);
+  const dateViewTodos = useMemo(() => {
+    if (!dueViewKind) return [];
+    return activeTodos.filter((todo) => todoDueViewOf(todo.dueAt, todo.completed, todayKey, tzOffset) === dueViewKind);
+  }, [activeTodos, dueViewKind, todayKey, tzOffset]);
   const activeColorCounts = useMemo(() => {
     const byColor: Record<ColorName, number> = {
       gray: 0,
@@ -2524,14 +2557,15 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     const draggedId = draggingIdRef.current;
     // In the matrix a row is dropped on a quadrant, not between rows: the
     // quadrant card handles the move, so keep the drag id for it.
-    if (viewMode === "matrix") return;
+    if (todoNav.kind === "active" && viewMode === "matrix") return;
     draggingIdRef.current = null;
     if (!draggedId || draggedId === targetTodoId) return;
-    const dragged = activeTodos.find((t) => t.id === draggedId);
-    const target = activeTodos.find((t) => t.id === targetTodoId);
+    const pool = dueViewKind ? dateViewTodos : activeTodos;
+    const dragged = pool.find((t) => t.id === draggedId);
+    const target = pool.find((t) => t.id === targetTodoId);
     if (!dragged || !target || dragged.pinned !== target.pinned) return;
 
-    const sameGroup = activeTodos.filter((t) => t.pinned === dragged.pinned && t.id !== dragged.id);
+    const sameGroup = pool.filter((t) => t.pinned === dragged.pinned && t.id !== dragged.id);
     const targetIdx = sameGroup.findIndex((t) => t.id === target.id);
     if (targetIdx < 0) return;
     const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
@@ -2595,9 +2629,37 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const mobileHeading =
     todoNav.kind === "active"
       ? `待办 (${counts.active})`
-      : todoNav.kind === "all-done"
-        ? `全部已完成 (${counts.completed})`
-        : formatTodoDayLabel(todoNav.date);
+      : todoNav.kind === "today"
+        ? `今日任务 (${dueCounts.today})`
+        : todoNav.kind === "overdue"
+          ? `逾期任务 (${dueCounts.overdue})`
+          : todoNav.kind === "tomorrow"
+            ? `明日规划 (${dueCounts.tomorrow})`
+            : todoNav.kind === "all-done"
+              ? `全部已完成 (${counts.completed})`
+              : formatTodoDayLabel(todoNav.date);
+
+  const tomorrowKey = shiftDateKey(todayKey, 1);
+  const dueViewTitle = dueViewKind ? DUE_VIEW_TITLES[dueViewKind] : "";
+  const dueViewSubtitle = dueViewKind === "overdue"
+    ? `${dateViewTodos.length} 项逾期 · 截止日期早于今天`
+    : dueViewKind === "today"
+      ? `${formatTodoDayFull(todayKey, new Date(), tzOffset)} · ${dateViewTodos.length} 项待完成`
+      : dueViewKind === "tomorrow"
+        ? `明天 · ${formatTodoDayFull(tomorrowKey, new Date(), tzOffset)} · ${dateViewTodos.length} 项已安排`
+        : "";
+  const dueViewEmpty = dueViewKind === "today"
+    ? "今天没有安排任务。"
+    : dueViewKind === "overdue"
+      ? "没有逾期任务。"
+      : "明天还没有安排任务。";
+  const dueViewEmptyHint = dueViewKind === "today"
+    ? "把待办的截止日期设为今天，它就会出现在这里。"
+    : dueViewKind === "overdue"
+      ? "截止日期早于今天的未完成任务会留在这里。"
+      : dueViewKind === "tomorrow"
+        ? "把待办的截止日期设为明天，它会出现在这里；到了明天会自动归入今日任务。"
+        : "";
 
   const renderRow = (todo: TodoDto, canDrag: boolean) => (
     <TodoRow
@@ -2725,11 +2787,11 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
               <button
                 type="button"
                 className="todo-mobile-head__btn"
-                aria-label="切换完成日志"
+                aria-label="切换待办视图"
                 onClick={() => setMobileNavOpen(true)}
               >
                 <Calendar size={14} aria-hidden="true" />
-                <span>完成日志</span>
+                <span>视图</span>
               </button>
             </div>
           ) : null}
@@ -3125,6 +3187,26 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                 </section>
               ) : null}
             </>
+          ) : dueViewKind ? (
+            <>
+              <header className="todo-header">
+                <div className="todo-header__copy todo-header__copy--date">
+                  <h1 className="todo-header__title">{dueViewTitle}</h1>
+                  <span className="todo-header__sub">{dueViewSubtitle}</span>
+                </div>
+              </header>
+              {dueViewKind === "tomorrow" ? <p className="todo-view-hint">{dueViewEmptyHint}</p> : null}
+              {dateViewTodos.length ? (
+                <div className="todo-list" role="list" aria-label={dueViewTitle}>
+                  {dateViewTodos.map((todo) => renderRow(todo, true))}
+                </div>
+              ) : (
+                <div className="todo-empty">
+                  <p>{dueViewEmpty}</p>
+                  {dueViewKind !== "tomorrow" ? <p>{dueViewEmptyHint}</p> : null}
+                </div>
+              )}
+            </>
           ) : todoNav.kind === "day" ? (
             <>
               <header className="todo-header">
@@ -3275,10 +3357,10 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       <BottomSheet
         open={mobile && mobileNavOpen}
         label="待办视图与完成日志"
-        title="完成日志"
+        title="待办视图与完成日志"
         onClose={() => setMobileNavOpen(false)}
       >
-        <div className="todo-mobile-sheet" role="navigation" aria-label="移动端完成日志">
+        <div className="todo-mobile-sheet" role="navigation" aria-label="移动端待办视图">
           <button
             type="button"
             className={`todo-mobile-sheet__item ${todoNav.kind === "active" ? "is-selected" : ""}`}
@@ -3290,6 +3372,21 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
             <span>待办</span>
             <span>{counts.active}</span>
           </button>
+          {(["today", "overdue", "tomorrow"] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              data-todo-view={view}
+              className={`todo-mobile-sheet__item ${todoNav.kind === view ? "is-selected" : ""}`}
+              onClick={() => {
+                setTodoNav({ kind: view });
+                setMobileNavOpen(false);
+              }}
+            >
+              <span>{DUE_VIEW_TITLES[view]}</span>
+              <span>{dueCounts[view]}</span>
+            </button>
+          ))}
           <button
             type="button"
             className={`todo-mobile-sheet__item ${todoNav.kind === "all-done" ? "is-selected" : ""}`}

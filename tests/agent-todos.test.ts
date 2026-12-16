@@ -489,3 +489,34 @@ test("an Agent can put a to-do line in a simple table cell", async (t) => {
   assert.match(markdown.markdown, /\|.*表内待办.*\|/);
   assert.match(markdown.markdown, /- \[ \] 表内待办/);
 });
+
+test("GET /todos reports the due-day view counts for unfinished todos", async (t) => {
+  const f = await fixture(t);
+  const today = new Date();
+  const day = (offset: number, hour = 12) =>
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset, hour, 0, 0, 0).toISOString();
+  const create = (title: string, body: Json = {}) => f.agent.request("/todos", {
+    method: "POST",
+    body: { title, ...body },
+  });
+  ok(await create("今天", { dueAt: day(0) }), 201);
+  ok(await create("逾期", { dueAt: day(-1) }), 201);
+  ok(await create("明天", { dueAt: day(1) }), 201);
+  ok(await create("无日期"), 201);
+  ok(await create("两天后", { dueAt: day(2) }), 201);
+  ok(await create("今天已完成", { dueAt: day(0, 9), completed: true }), 201);
+
+  const listUrl = `/todos?status=active&tzOffset=${today.getTimezoneOffset()}`;
+  const list = ok(await f.agent.request(listUrl));
+  assert.deepEqual(list.dueCounts, { today: 1, overdue: 1, tomorrow: 1 });
+
+  // Changing a due date and completing a task move the counts with it.
+  const moving = ok(await create("待改期", { dueAt: day(0) }), 201);
+  ok(await f.agent.request(`/todos/${moving.id}`, { method: "PATCH", body: { dueAt: day(1) } }));
+  ok(await f.agent.request(`/todos/${list.todos.find((todo: Json) => todo.title === "今天")!.id}`, {
+    method: "PATCH",
+    body: { completed: true },
+  }));
+  const after = ok(await f.agent.request(listUrl));
+  assert.deepEqual(after.dueCounts, { today: 0, overdue: 1, tomorrow: 2 });
+});

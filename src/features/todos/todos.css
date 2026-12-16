@@ -103,6 +103,15 @@
   white-space: nowrap;
 }
 
+.todo-header__copy--date {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.todo-header__copy--date .todo-header__sub {
+  white-space: normal;
+}
+
 /* Color type filter pills */
 .todo-filter-pills {
   display: flex;
@@ -965,6 +974,19 @@
   text-align: center;
   color: var(--ink-3);
   font-size: 13.5px;
+}
+
+.todo-empty p + p {
+  margin-top: 7px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.todo-view-hint {
+  margin: -6px 2px 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 /* Popovers (page multi-select + time backfill) */

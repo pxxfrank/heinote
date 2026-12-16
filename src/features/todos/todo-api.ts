@@ -51,15 +51,26 @@ export interface TodoCounts {
   trashed: number;
 }
 
+export interface TodoDueCounts {
+  today: number;
+  overdue: number;
+  tomorrow: number;
+}
+
 export interface TodoListResponse {
   todos: TodoDto[];
   counts: TodoCounts;
+  /** Unfinished todos whose due local day is today, before today, or tomorrow. */
+  dueCounts: TodoDueCounts;
   days: TodoDaySummary[];
   colorLabels: Partial<Record<ColorName, string>>;
 }
 
 export type TodoNavTarget =
   | { kind: "active" }
+  | { kind: "today" }
+  | { kind: "overdue" }
+  | { kind: "tomorrow" }
   | { kind: "all-done" }
   | { kind: "day"; date: string };
 
