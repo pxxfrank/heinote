@@ -185,7 +185,7 @@ func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/liu-zhengdong/heinote/releases/latest":
+		case "/repos/pxxfrank/heinote/releases/latest":
 			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
 				TagName: "v0.1.98",
 				HTMLURL: srv.URL + "/releases/v0.1.98",

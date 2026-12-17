@@ -45,7 +45,7 @@ async function releaseStub(t: TestContext, tag: string, options: { noAsset?: boo
   const digest = archive ? createHash("sha256").update(bytes ?? []).digest("hex") : null;
   const assetUrl = () => `http://127.0.0.1:${(server.address() as { port: number }).port}/asset.tar.gz`;
   const server: Server = createServer((req, res) => {
-    if (req.url === "/repos/liu-zhengdong/heinote/releases/latest") {
+    if (req.url === "/repos/pxxfrank/heinote/releases/latest") {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({
         tag_name: tag, name: `Release ${tag}`, body: "release notes\nmore",
@@ -264,7 +264,13 @@ test("pruneOldVersions spares running updates, active current, and staging dirs"
 
 test("server boot completes container restart hand-off and reclaims stale versions and backups", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "heinote-boot-reconcile-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  t.after(async () => {
+    // Close the database before deleting its directory; Windows refuses to
+    // unlink notes.sqlite while the server still holds it open.
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   for (const tag of ["v0.1.1", "v0.1.2", "v0.1.3"]) {
     mkdirSync(join(versionsDir(directory), tag), { recursive: true });
     writeFileSync(join(versionsDir(directory), tag, "package.json"), "{}");
@@ -277,8 +283,7 @@ test("server boot completes container restart hand-off and reclaims stale versio
   }
   writeState(directory, { status: "running", step: "restart", version: "v0.1.3", startedAt: "2026-11-25T00:00:00.000Z" });
 
-  const server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1", serveStatic: false, appVersion: "0.1.3" });
-  t.after(() => server.close());
+  server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1", serveStatic: false, appVersion: "0.1.3" });
 
   const state = readState(directory);
   assert.equal(state.status, "applied");

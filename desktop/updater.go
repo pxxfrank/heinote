@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	DefaultUpdateRepo    = "liu-zhengdong/heinote"
+	DefaultUpdateRepo    = "pxxfrank/heinote"
 	DefaultUpdateAPIBase = "https://api.github.com"
 	DefaultUpdateWebBase = "https://github.com"
 	DefaultCLIAssetsTag  = "cli-assets"

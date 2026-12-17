@@ -168,7 +168,7 @@ test("applyUpdate directs desktop instances to tray hot-update instead of contai
   process.env.HEINOTE_DESKTOP_MODE = "1";
   try {
     await assert.rejects(
-      () => applyUpdate({ repository: "https://github.com/liu-zhengdong/heinote", version: "0.1.86", dataDir: tmpdir() }, 3000),
+      () => applyUpdate({ repository: "https://github.com/pxxfrank/heinote", version: "0.1.86", dataDir: tmpdir() }, 3000),
       /系统托盘或菜单栏/,
     );
   } finally {

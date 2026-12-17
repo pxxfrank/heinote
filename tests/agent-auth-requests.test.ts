@@ -111,7 +111,7 @@ test("UC-41: 认不出的自报名退回首字母头像", async (t) => {
 });
 
 test("UC-41: 拒绝后轮询只见 denied，过期链接不可再处理", async (t) => {
-  const f = await fixture(t, { authRequestTtlMs: 60 });
+  const f = await fixture(t, { authRequestTtlMs: 2000 });
   const agent = f.browser();
   const alice = f.browser();
   await register(alice, "alice");
@@ -127,7 +127,7 @@ test("UC-41: 拒绝后轮询只见 denied，过期链接不可再处理", async 
   // Expired before anyone opened it: claim still binds the row but resolves
   // reads as expired, and approve is gone.
   const stale = await ask(agent, { name: "Codex" });
-  await new Promise((wait) => setTimeout(wait, 80));
+  await new Promise((wait) => setTimeout(wait, 2100));
   const claim = status(await alice.request(`/api/auth/requests/${stale.id}/claim`, { method: "POST" }), 200);
   assert.equal(claim.status, "expired");
   status(await alice.request(`/api/auth/requests/${stale.id}/approve`, { method: "POST" }), 410);

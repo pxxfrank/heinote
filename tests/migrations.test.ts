@@ -69,6 +69,19 @@ test("AC-01：version=1 旧库按序迁移到最新版本且数据保留", async
   assert.ok(store.one("SELECT id FROM users WHERE id='u1'"));
 });
 
+test("兼容上游 0.1.131：数据库版本 22 的库可正常打开", async () => {
+  const dataDir = dir();
+  createOldDatabase(dataDir);
+  await migrateDatabase(dataDir);
+  assert.equal(LATEST_VERSION >= 22, true);
+  const db = new DatabaseSync(dbPath(dataDir));
+  try {
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='runner_agents'").get());
+  } finally { db.close(); }
+  const store = new Store(dataDir);
+  assert.equal((store.one("SELECT id FROM users WHERE id='u1'") as { id: string }).id, "u1");
+});
+
 test("遗留库 user_version=0 且已有表：按基线迁移而非误当新库", async () => {
   const dataDir = dir();
   // A database from before the version stamp existed: tables but version 0.

@@ -5,12 +5,12 @@
     "node": ">=24"
   },
   "name": "heinote",
-  "version": "0.1.129",
+  "version": "0.1.132",
   "author": {
     "name": "Liu Zhengdong",
     "email": "liuzhengdong666@gmail.com"
   },
-  "repository": "https://github.com/liu-zhengdong/heinote",
+  "repository": "https://github.com/pxxfrank/heinote",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env server/index.ts --dev",
     "start": "node --env-file-if-exists=.env --import tsx server/index.ts",

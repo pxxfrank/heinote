@@ -169,7 +169,7 @@ function resolveRepoUrl(override) {
   } catch {
     /* fallback below */
   }
-  return "https://github.com/liu-zhengdong/heinote";
+  return "https://github.com/pxxfrank/heinote";
 }
 
 function formatDesktopDownloadSection(version, repoUrl) {

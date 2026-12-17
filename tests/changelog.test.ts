@@ -99,10 +99,10 @@ test("gen-changelog.mjs --release-notes prepends desktop download links and hono
     { cwd: REPO_ROOT },
   );
   assert.ok(notes102.startsWith("### 桌面客户端下载\n"));
-  assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-Setup-v0\.1\.102-win-x64\.exe/);
-  assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-win-x64\.zip/);
-  assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-arm64\.dmg/);
-  assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-x64\.dmg/);
+  assert.match(notes102, /https:\/\/github\.com\/pxxfrank\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-Setup-v0\.1\.102-win-x64\.exe/);
+  assert.match(notes102, /https:\/\/github\.com\/pxxfrank\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-win-x64\.zip/);
+  assert.match(notes102, /https:\/\/github\.com\/pxxfrank\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-arm64\.dmg/);
+  assert.match(notes102, /https:\/\/github\.com\/pxxfrank\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-x64\.dmg/);
   assert.match(notes102, /heinote-desktop-app-\*\.tar\.gz/);
   assert.match(notes102, /\/api\/v1\/cli\/install\.sh/);
   assert.match(notes102, /### 新功能/);

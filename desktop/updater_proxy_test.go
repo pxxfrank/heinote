@@ -22,7 +22,7 @@ import (
 )
 
 func TestParseWindowsProxyString(t *testing.T) {
-	githubURL, _ := url.Parse("https://api.github.com/repos/liu-zhengdong/heinote/releases/latest")
+	githubURL, _ := url.Parse("https://api.github.com/repos/pxxfrank/heinote/releases/latest")
 	corpURL, _ := url.Parse("http://notes.corp.internal:3000/")
 	intranetURL, _ := url.Parse("http://intranet:3000/")
 
@@ -157,7 +157,7 @@ func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/liu-zhengdong/heinote/releases/latest":
+		case "/repos/pxxfrank/heinote/releases/latest":
 			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
 				TagName: "v0.1.88",
 				HTMLURL: srv.URL + "/releases/v0.1.88",
@@ -331,7 +331,7 @@ func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/liu-zhengdong/heinote/releases/latest":
+		case "/repos/pxxfrank/heinote/releases/latest":
 			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
 				TagName: "v0.1.92",
 				HTMLURL: srv.URL + "/releases/v0.1.92",
@@ -409,8 +409,8 @@ func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
 func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead && r.URL.Path == "/liu-zhengdong/heinote/releases/latest" {
-			w.Header().Set("Location", srv.URL+"/liu-zhengdong/heinote/releases/tag/v0.1.93")
+		if r.Method == http.MethodHead && r.URL.Path == "/pxxfrank/heinote/releases/latest" {
+			w.Header().Set("Location", srv.URL+"/pxxfrank/heinote/releases/tag/v0.1.93")
 			w.WriteHeader(http.StatusFound)
 			return
 		}
@@ -426,12 +426,12 @@ func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
 	if !res.HasUpdate || res.Tag != "v0.1.93" || res.LatestVersion != "0.1.93" {
 		t.Fatalf("unexpected version result: %+v", res)
 	}
-	wantApp := srv.URL + "/liu-zhengdong/heinote/releases/download/v0.1.93/heinote-desktop-app-v0.1.93.tar.gz"
+	wantApp := srv.URL + "/pxxfrank/heinote/releases/download/v0.1.93/heinote-desktop-app-v0.1.93.tar.gz"
 	if res.AppAssetURL != wantApp || res.AppAssetSHA256URL != wantApp+".sha256" {
 		t.Fatalf("unexpected app asset urls: %+v", res)
 	}
 	if expectedName := expectedInstallerAssetName("v0.1.93", runtime.GOOS, runtime.GOARCH); expectedName != "" {
-		wantInstaller := srv.URL + "/liu-zhengdong/heinote/releases/download/v0.1.93/" + expectedName
+		wantInstaller := srv.URL + "/pxxfrank/heinote/releases/download/v0.1.93/" + expectedName
 		if res.InstallerAssetName != expectedName || res.InstallerURL != wantInstaller || res.InstallerSHA256URL != wantInstaller+".sha256" {
 			t.Fatalf("unexpected installer urls: %+v", res)
 		}
@@ -447,7 +447,7 @@ func TestRefreshPendingUpdateHydratesMissingInstallerAndHandlesFallback(t *testi
 	var stage atomic.Int32
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/liu-zhengdong/heinote/releases/latest" {
+		if r.URL.Path != "/repos/pxxfrank/heinote/releases/latest" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
