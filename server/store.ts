@@ -33,7 +33,8 @@ import { REMOTE_MOUNTS_DDL } from "./migrations/020-remote-mounts.ts";
 import { APP_CONNECTIONS_DDL } from "./migrations/021-app-connections.ts";
 import { AGENT_RUNNERS_DDL } from "./migrations/022-agent-runners.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
-import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
+import { decodeRecord, encodeRecord } from "./record-codec.ts";
+import { rebuildScopeUsageWithLogical, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS_WITH_LOGICAL } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
 
 export class HttpError extends Error {
@@ -102,13 +103,21 @@ export class Store {
     const cacheKb = Math.max(2048, Math.min(524288, Number(process.env.SQLITE_CACHE_KB ?? 65536) || 65536));
     this.db.exec(`PRAGMA cache_size=-${cacheKb};`);
     const hadUsersTable = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get());
+    if (!hadUsersTable) this.db.exec("PRAGMA auto_vacuum=INCREMENTAL;");
+    // Larger mapped reads avoid repeated syscalls on big vaults; SQLite
+    // silently ignores this where mmap is unavailable.
+    const mmapBytes = Number(process.env.SQLITE_MMAP_BYTES ?? 268435456);
+    if (Number.isFinite(mmapBytes) && mmapBytes >= 0) {
+      this.db.exec(`PRAGMA mmap_size=${Math.floor(mmapBytes)};`);
+    }
+    this.db.exec("PRAGMA temp_store=MEMORY;");
     this.db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password TEXT NOT NULL, site_role TEXT NOT NULL, created_at TEXT, storage_limit INTEGER, team_creation_limit INTEGER, disabled INTEGER NOT NULL DEFAULT 0, disabled_at TEXT, last_login_at TEXT, last_active_at TEXT);
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL, token_id TEXT, embed_origin TEXT, created_at TEXT, last_seen_at TEXT, user_agent TEXT);
       CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL REFERENCES users(id));
       CREATE TABLE IF NOT EXISTS members(space_id TEXT NOT NULL REFERENCES spaces(id), user_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL, PRIMARY KEY(space_id,user_id));
       CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id), user_id TEXT NOT NULL REFERENCES users(id), inviter_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL, status TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS invitations_user ON invitations(user_id,status);
-      CREATE TABLE IF NOT EXISTS records(scope TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope,collection,id));
+      CREATE TABLE IF NOT EXISTS records(scope TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, payload BLOB, payload_codec TEXT, logical_bytes INTEGER, PRIMARY KEY(scope,collection,id));
       CREATE INDEX IF NOT EXISTS records_page ON records(scope,collection,json_extract(value,'$.page'));
       CREATE INDEX IF NOT EXISTS records_parent ON records(scope,collection,json_extract(value,'$.parent_id'));
       CREATE INDEX IF NOT EXISTS records_memo_kind ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.created_at'));
@@ -146,10 +155,10 @@ export class Store {
       ${APP_CONNECTIONS_DDL}
       ${AGENT_RUNNERS_DDL}
       ${SCOPE_USAGE_DDL}
-      ${SCOPE_USAGE_TRIGGERS}
+      ${SCOPE_USAGE_TRIGGERS_WITH_LOGICAL}
     `);
     if (!this.one("SELECT 1 FROM scope_usage LIMIT 1") && this.one("SELECT 1 FROM records LIMIT 1")) {
-      rebuildScopeUsage(this.db);
+      rebuildScopeUsageWithLogical(this.db);
     }
     this.db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now());
     this.files = new FileStore(this.db, dataDir);
@@ -261,11 +270,11 @@ export class Store {
   private assertCanModifyVersionRecord(actor: Actor, scope: string, current: Row): void {
     if (current.pinned !== true || this.canManageSpaceVersions(actor, scope)) return;
     const parts = this.all(
-      "SELECT id,value FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
+      "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
       scope,
       String(current.page ?? ""),
       String(current.version ?? ""),
-    ).map((row) => [String(row.id), JSON.parse(String(row.value))] as const);
+    ).map((row) => [String(row.id), this.recordFromRow(row)] as const);
     const existing = versionOfParts(parts);
     if (!existing || existing.author_id !== actor.user.id) {
       fail(403, "只能删除自己保存的版本，或由空间管理员删除。", "forbidden");
@@ -308,13 +317,13 @@ export class Store {
     if (excluded.length) {
       const marks = excluded.map(() => "?").join(",");
       return this.all(
-        `SELECT id,value FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${marks}) ORDER BY id`,
+        `SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${marks}) ORDER BY id`,
         scope,
         collection,
         ...excluded,
-      ).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+      ).map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
     }
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+    return this.all("SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection).map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
   }
   saveRequest(userId: string, requestId: string, digest: string, result: unknown): void {
     this.stmt("INSERT INTO requests(user_id,request_id,digest,result,created_at) VALUES(?,?,?,?,?)")
@@ -348,13 +357,13 @@ export class Store {
     const { latest, prunedBefore } = this.watermarkState(scope, collection);
     if (after <= 0) return { latest, epoch: this.dbEpoch, rows: this.records(scope, collection, options), deleted: [] };
     if (after <= prunedBefore) return { latest, epoch: this.dbEpoch, reset: true, rows: [], deleted: [] };
-    const changed = this.all(`SELECT c.id,c.deleted,r.value FROM record_changes c LEFT JOIN records r ON r.scope=c.scope AND r.collection=c.collection AND r.id=c.id
+    const changed = this.all(`SELECT c.id,c.deleted,r.value,r.payload,r.payload_codec FROM record_changes c LEFT JOIN records r ON r.scope=c.scope AND r.collection=c.collection AND r.id=c.id
       WHERE c.scope=? AND c.collection=? AND c.seq>? ORDER BY c.seq`, scope, collection, after);
     const rows: Array<{ id: string; value: Row }> = []; const deleted: string[] = [];
     for (const row of changed) {
       if (Number(row.deleted) || row.value == null) deleted.push(String(row.id));
       else {
-        const value = JSON.parse(String(row.value)) as Row;
+        const value = this.recordFromRow(row);
         if (excluded.size && typeof value.kind === "string" && excluded.has(value.kind)) continue;
         rows.push({ id: String(row.id), value });
       }
@@ -397,8 +406,8 @@ export class Store {
       const marks = pageIds.map(() => "?").join(",");
       // The records_page index answers blocks-by-page directly; other
       // collections fall back to the page-scoped id prefix.
-      const found = this.all(`SELECT id,value FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})`, scope, collection, ...pageIds)
-        .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+      const found = this.all(`SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})`, scope, collection, ...pageIds)
+        .map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
       // Rows whose record id names one of the pages but whose value lacks a
       // `page` field miss the index; the page-scoped id prefix finds them
       // without a full scan.
@@ -409,19 +418,19 @@ export class Store {
       // (and visited every row for id) on every cold pull — 132k reads per
       // request melted production (ISS-13). GLOB 'p*' uses the PK prefix
       // index directly. `_` is not a GLOB metachar, prefixes need no escape.
-      const extra = this.all(`SELECT id,value FROM records WHERE scope=? AND collection=? AND (${prefixes.map(() => "id GLOB ?").join(" OR ")})`,
+      const extra = this.all(`SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection=? AND (${prefixes.map(() => "id GLOB ?").join(" OR ")})`,
         scope, collection, ...prefixes.map((prefix) => `${prefix}*`))
         .filter((row) => !foundIds.has(String(row.id)))
-        .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+        .map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
       return { latest, epoch: this.dbEpoch, rows: [...found, ...extra], deleted: [] };
     }
-    const changed = this.all(`SELECT c.id,c.deleted,r.value FROM record_changes c LEFT JOIN records r ON r.scope=c.scope AND r.collection=c.collection AND r.id=c.id
+    const changed = this.all(`SELECT c.id,c.deleted,r.value,r.payload,r.payload_codec FROM record_changes c LEFT JOIN records r ON r.scope=c.scope AND r.collection=c.collection AND r.id=c.id
       WHERE c.scope=? AND c.collection=? AND c.seq>? ORDER BY c.seq`, scope, collection, after);
     const rows: Array<{ id: string; value: Row }> = []; const deleted: string[] = [];
     for (const row of changed) {
       const id = String(row.id);
       if (Number(row.deleted) || row.value == null) { if (inPage(id, null)) deleted.push(id); continue; }
-      const value = JSON.parse(String(row.value)) as Row;
+      const value = this.recordFromRow(row);
       if (inPage(id, value)) rows.push({ id, value });
     }
     return { latest, epoch: this.dbEpoch, rows, deleted };
@@ -431,12 +440,12 @@ export class Store {
   recordsByIds(scope: string, collection: string, ids: string[]): Array<{ id: string; value: Row }> {
     if (!ids.length) return [];
     const marks = ids.map(() => "?").join(",");
-    return this.all(`SELECT id,value FROM records WHERE scope=? AND collection=? AND id IN (${marks})`, scope, collection, ...ids)
-      .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+    return this.all(`SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection=? AND id IN (${marks})`, scope, collection, ...ids)
+      .map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
   }
   /** One page's paragraphs. Uses the page-key expression index; records(scope,"blocks") would scan the whole plane per page. */
   blocksOf(scope: string, pageId: string): Array<{ id: string; value: Row }> {
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=? ORDER BY id", scope, pageId).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+    return this.all("SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=? ORDER BY id", scope, pageId).map((row) => ({ id: String(row.id), value: this.recordFromRow(row) }));
   }
   /** The changelog fingerprint of one page's rows: the pages record's seq
    *  plus the newest block seq (block ids carry the len_pageId_ prefix,
@@ -473,11 +482,18 @@ export class Store {
     return bundle;
   }
   record(scope: string, collection: string, recordId: string): Row | undefined {
-    const row = this.selectOne("SELECT value FROM records WHERE scope=? AND collection=? AND id=?", scope, collection, recordId);
-    return row ? JSON.parse(String(row.value)) : undefined;
+    const row = this.selectOne("SELECT value,payload,payload_codec FROM records WHERE scope=? AND collection=? AND id=?", scope, collection, recordId);
+    return row ? this.recordFromRow(row) : undefined;
+  }
+  /** Rebuild a record that may have been split into queryable metadata and
+   *  a compressed payload. Uncompressed rows pass through unchanged. */
+  recordFromRow(row: Row): Row {
+    return decodeRecord(row.value, row.payload, row.payload_codec);
   }
   put(scope: string, collection: string, recordId: string, value: Row): void {
-    this.stmt("INSERT INTO records(scope,collection,id,value) VALUES(?,?,?,?) ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value").run(scope, collection, recordId, JSON.stringify(value));
+    const encoded = encodeRecord(value, collection);
+    this.stmt("INSERT INTO records(scope,collection,id,value,payload,payload_codec,logical_bytes) VALUES(?,?,?,?,?,?,LENGTH(?)) ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value, payload=excluded.payload, payload_codec=excluded.payload_codec, logical_bytes=excluded.logical_bytes")
+      .run(scope, collection, recordId, encoded.value, encoded.payload, encoded.payloadCodec, encoded.original);
   }
   plane(scope: string): PlaneRecords {
     return Object.fromEntries(Object.keys(emptyPlane()).map((collection) => [collection, new Map(this.records(scope, collection).map((row) => [row.id, row.value as RecordValue]))])) as unknown as PlaneRecords;
@@ -522,13 +538,13 @@ export class Store {
   pageEvents(actor: Actor, pageId: string): PageEvent[] {
     const { scope } = this.page(actor, pageId);
     const rows = this.all(
-      "SELECT value FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=?",
+      "SELECT value,payload,payload_codec FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=?",
       scope,
       pageId,
     );
     const events: PageEvent[] = [];
     for (const row of rows) {
-      const record = JSON.parse(String(row.value)) as {
+      const record = this.recordFromRow(row) as {
         event: string; author_id: string; author_name: string; author_avatar_url?: string;
         label: string; targets: string[]; merged: number; created_at: string;
       };
@@ -653,8 +669,8 @@ export class Store {
       for (const row of this.pageBundle(scope, id).blocks) (plane.blocks as Map<string, RecordValue>).set(row.id, row.value);
       if (includeVersions) {
         const prefix = `${id.length}_${id}_`;
-        for (const row of this.all("SELECT id,value FROM records WHERE scope=? AND collection='versions' AND id GLOB ?", scope, `${prefix}*`)) {
-          (plane.versions as Map<string, RecordValue>).set(String(row.id), JSON.parse(String(row.value)) as RecordValue);
+        for (const row of this.all("SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='versions' AND id GLOB ?", scope, `${prefix}*`)) {
+          (plane.versions as Map<string, RecordValue>).set(String(row.id), this.recordFromRow(row) as RecordValue);
         }
       }
     }
@@ -829,8 +845,10 @@ export class Store {
         let current: Row | undefined;
         let fastInserted = false;
         if (this.bulk && write.action === "put" && write.value && write.base == null) {
+          const encoded = encodeRecord(write.value, write.collection);
           try {
-            this.stmt("INSERT INTO records(scope,collection,id,value) VALUES(?,?,?,?)").run(scope, write.collection, write.id, JSON.stringify(write.value));
+            this.stmt("INSERT INTO records(scope,collection,id,value,payload,payload_codec,logical_bytes) VALUES(?,?,?,?,?,?,LENGTH(?))")
+              .run(scope, write.collection, write.id, encoded.value, encoded.payload, encoded.payloadCodec, encoded.original);
             fastInserted = true;
           } catch (error) {
             if ((error as { errcode?: number }).errcode !== 1555) throw error;
@@ -1064,13 +1082,13 @@ export class Store {
    *  author edits again inside the window history coalesces on. */
   recordPageEvent(actor: Actor, scope: string, pageId: string, labels: string[], targets: string[]): void {
     const latest = this.all(
-      "SELECT id,value FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=? ORDER BY json_extract(value,'$.created_at') DESC LIMIT 1",
+      "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=? ORDER BY json_extract(value,'$.created_at') DESC LIMIT 1",
       scope,
       pageId,
     )[0];
     const author = asAuthor(actor);
     if (latest) {
-      const value = JSON.parse(String(latest.value)) as { created_at: string; author_id: string; author_name: string; label: string; targets: string[]; merged: number };
+      const value = this.recordFromRow(latest) as { created_at: string; author_id: string; author_name: string; label: string; targets: string[]; merged: number };
       if (value.author_id === actor.user.id && value.author_name === author && Date.now() - Date.parse(value.created_at) < 5 * 60 * 1000) {
         const merged = new Set([...value.label.split("、"), ...labels]);
         const label = merged.size <= 3 ? [...merged].join("、") : "多处编辑";
@@ -1086,11 +1104,11 @@ export class Store {
    *  small records, so count and age bound them. */
   pruneEvents(scope: string, pageId: string): void {
     const rows = this.all(
-      "SELECT id,value FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=?",
+      "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=?",
       scope,
       pageId,
     );
-    const ordered = rows.map((row) => ({ id: String(row.id), time: String(JSON.parse(String(row.value)).created_at) })).sort((a, b) => b.time.localeCompare(a.time));
+    const ordered = rows.map((row) => ({ id: String(row.id), time: String(this.recordFromRow(row).created_at) })).sort((a, b) => b.time.localeCompare(a.time));
     for (const [index, entry] of ordered.entries()) {
       if (index >= 300 || Date.parse(entry.time) < Date.now() - HISTORY_AGE_MS) this.stmt("DELETE FROM records WHERE scope=? AND collection='page_events' AND id=?").run(scope, entry.id);
     }
@@ -1153,12 +1171,12 @@ export class Store {
           const chunk = deletedList.slice(i, i + 400);
           const marks = chunk.map(() => "?").join(",");
           const orphans = this.all(
-            `SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id') IN (${marks})`,
+            `SELECT value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id') IN (${marks})`,
             scope,
             ...chunk,
           );
           for (const row of orphans) {
-            const child = JSON.parse(String(row.value)) as Row;
+            const child = this.recordFromRow(row);
             if (child.share_space_id !== scope) fail(400, "父页面必须位于同一空间。");
           }
           for (const collection of ["blocks", "versions"] as const) {
@@ -1211,8 +1229,8 @@ export class Store {
       for (const pageId of pageIds) {
         if (seen.has(pageId)) continue;
         seen.add(pageId);
-        for (const row of this.all("SELECT id,value FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=?", scope, pageId)) {
-          rows.push({ id: String(row.id), value: JSON.parse(String(row.value)) });
+        for (const row of this.all("SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=?", scope, pageId)) {
+          rows.push({ id: String(row.id), value: this.recordFromRow(row) });
         }
       }
     } else {
@@ -1539,14 +1557,14 @@ export class Store {
     while (queue.length) {
       const parentId = queue.shift()!;
       const rows = this.all(
-        "SELECT id,value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
+        "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
         actual.scope,
         parentId,
       );
       for (const row of rows) {
         const childId = String(row.id);
         if (seen.has(childId)) continue;
-        const value = JSON.parse(String(row.value)) as Row;
+        const value = this.recordFromRow(row);
         if (value.archived || value.purging) continue;
         if (value.share_space_id && String(value.share_space_id) !== actual.scope) continue;
         seen.add(childId);

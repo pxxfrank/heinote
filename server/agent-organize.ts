@@ -54,11 +54,11 @@ function bad(message: string): never {
 }
 
 function listScopePages(store: Store, scope: string): Record<string, NotePage> {
-  const rows = store.all("SELECT id, value FROM records WHERE scope=? AND collection='pages'", scope);
+  const rows = store.all("SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='pages'", scope);
   const pages: Record<string, NotePage> = {};
   for (const row of rows) {
     const pid = String(row.id);
-    const raw = JSON.parse(String(row.value)) as Row & Partial<NotePage>;
+    const raw = store.recordFromRow(row) as Row & Partial<NotePage>;
     const titleContent = Array.isArray(raw.title_content) ? raw.title_content : undefined;
     const title = typeof raw.title === "string"
       ? raw.title

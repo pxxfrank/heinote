@@ -134,10 +134,10 @@ test("UC-59 AC-01: O(1) scope_usage matches raw sums across rollbacks, increment
   }
   store.bulkTransaction(() => store.apply(actor, writes, undefined, [], 5000));
 
-  // Verify scope_usage matches raw SQL SUM(LENGTH(value)) on records to the exact byte (UC-60 single source of truth).
+  // Verify scope_usage still tracks the logical record content, independent of compression.
   const assertUsageExact = () => {
     const tracked = store.one("SELECT records_bytes, docs_bytes, archives_bytes FROM scope_usage WHERE scope=?", scope)!;
-    const rawRec = Number(store.one("SELECT COALESCE(SUM(LENGTH(value)),0) AS n FROM records WHERE scope=?", scope)?.n ?? 0);
+    const rawRec = Number(store.one("SELECT COALESCE(SUM(COALESCE(logical_bytes, LENGTH(value))),0) AS n FROM records WHERE scope=?", scope)?.n ?? 0);
     assert.equal(Number(tracked.records_bytes), rawRec);
     assert.equal(Number(tracked.docs_bytes), 0);
     assert.equal(Number(tracked.archives_bytes), 0);

@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   AtSign,
   Ban,
   Calendar,
@@ -288,6 +289,48 @@ const DUE_VIEW_TITLES: Record<TodoDueView, string> = {
 
 function dueViewOfNav(nav: TodoNavTarget): TodoDueView | null {
   return nav.kind === "today" || nav.kind === "overdue" || nav.kind === "tomorrow" ? nav.kind : null;
+}
+
+/** The ordered buckets the active list (and the due-day views) are shown in:
+ *  important & urgent first, then down to what was never placed. */
+type TodoQuadrantGroupKey = TodoQuadrant | "none";
+
+const TODO_QUADRANT_GROUPS: ReadonlyArray<{ id: TodoQuadrantGroupKey; label: string; hint: string }> = [
+  ...TODO_QUADRANT_OPTIONS,
+  { id: "none", label: "未分象限", hint: "还没放入四象限" },
+];
+
+type TodoSortMode = "smart" | "manual";
+
+function comparePinnedThenOrder(left: TodoDto, right: TodoDto): number {
+  if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
+  const orderDiff = left.order - right.order;
+  if (orderDiff !== 0) return orderDiff;
+  return right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id);
+}
+
+/** Smart order inside a quadrant: pinned first, then the soonest due moment
+ *  (overdue before today before later days), with tasks that have no due date
+ *  last, and the existing manual order as the final tiebreak. */
+function compareSmartTodo(left: TodoDto, right: TodoDto): number {
+  if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
+  const leftDue = left.dueAt ? Date.parse(left.dueAt) : Number.POSITIVE_INFINITY;
+  const rightDue = right.dueAt ? Date.parse(right.dueAt) : Number.POSITIVE_INFINITY;
+  if (leftDue !== rightDue) return leftDue < rightDue ? -1 : 1;
+  return comparePinnedThenOrder(left, right);
+}
+
+function groupTodosByQuadrant(
+  items: readonly TodoDto[],
+  mode: TodoSortMode,
+): Array<{ id: TodoQuadrantGroupKey; label: string; hint: string; items: TodoDto[] }> {
+  const compare = mode === "smart" ? compareSmartTodo : comparePinnedThenOrder;
+  return TODO_QUADRANT_GROUPS.map((group) => ({
+    ...group,
+    items: items
+      .filter((item) => (item.quadrant ?? "none") === group.id)
+      .sort(compare),
+  }));
 }
 
 interface PagePickerPopoverProps {
@@ -1851,6 +1894,8 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [todayDoneOpen, setTodayDoneOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [todoSort, setTodoSort] = useState<TodoSortMode>("smart");
+  const [quadrantFocus, setQuadrantFocus] = useState<TodoQuadrantGroupKey | null>(null);
 
   const [pickerState, setPickerState] = useState<{ mode: "draft" } | { mode: "row"; todoId: string } | null>(null);
   const [pickerAnchor, setPickerAnchor] = useState<AnchorRect | null>(null);
@@ -1948,6 +1993,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     } else if (colorFilter !== "all" && target && (colorFilter === "none" ? target.color !== null : target.color !== colorFilter)) {
       setColorFilter("all");
       return;
+    } else if (quadrantFocus !== null && target && (target.quadrant ?? "none") !== quadrantFocus) {
+      setQuadrantFocus(null);
+      return;
     }
 
     setHighlightId(todoTarget.id);
@@ -1960,7 +2008,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [colorFilter, dueViewKind, setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
+  }, [colorFilter, dueViewKind, quadrantFocus, setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
 
   const activeTodos = useMemo(() => todos.filter((t) => !t.completed), [todos]);
   const dateViewTodos = useMemo(() => {
@@ -2006,6 +2054,50 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     if (colorFilter === "none") return activeTodos.filter((item) => !item.color);
     return activeTodos.filter((item) => item.color === colorFilter);
   }, [activeTodos, colorFilter]);
+
+  // The active list is focused on one quadrant when the person clicks the
+  // "important & urgent" summary card, on top of the colour-type filter.
+  const focusFilteredActiveTodos = useMemo(() => {
+    if (!quadrantFocus) return visibleActiveTodos;
+    return visibleActiveTodos.filter((item) => (item.quadrant ?? "none") === quadrantFocus);
+  }, [quadrantFocus, visibleActiveTodos]);
+
+  const activeGroups = useMemo(
+    () => groupTodosByQuadrant(focusFilteredActiveTodos, todoSort),
+    [focusFilteredActiveTodos, todoSort],
+  );
+
+  const dateGroups = useMemo(
+    () => groupTodosByQuadrant(dateViewTodos, todoSort),
+    [dateViewTodos, todoSort],
+  );
+
+  /** What to do next: the first unfinished task in importance order, after
+   *  the filters currently applied to the active list. */
+  const nextTodo = useMemo(() => {
+    for (const group of activeGroups) {
+      if (group.items.length) return group.items[0];
+    }
+    return null;
+  }, [activeGroups]);
+
+  const activeSummary = useMemo(() => {
+    let overdue = 0;
+    let today = 0;
+    let q1 = 0;
+    for (const item of activeTodos) {
+      const dueView = todoDueViewOf(item.dueAt, item.completed, todayKey, tzOffset);
+      if (dueView === "overdue") overdue += 1;
+      else if (dueView === "today") today += 1;
+      if (item.quadrant === "q1") q1 += 1;
+    }
+    return { overdue, today, q1, total: activeTodos.length };
+  }, [activeTodos, todayKey, tzOffset]);
+
+  // A quadrant focus only makes sense on the active list; leaving removes it.
+  useEffect(() => {
+    if (todoNav.kind !== "active") setQuadrantFocus(null);
+  }, [todoNav.kind]);
 
   /** The project names the person has set up, plus any a todo already uses, in
    *  order, for the picker and the project manager. */
@@ -2558,14 +2650,26 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     // In the matrix a row is dropped on a quadrant, not between rows: the
     // quadrant card handles the move, so keep the drag id for it.
     if (todoNav.kind === "active" && viewMode === "matrix") return;
+    // Smart order is derived from importance, due date and pinning; manual
+    // drag reordering is available in the explicit manual sort mode.
+    if (todoSort !== "manual") return;
     draggingIdRef.current = null;
     if (!draggedId || draggedId === targetTodoId) return;
-    const pool = dueViewKind ? dateViewTodos : activeTodos;
+    const pool = dueViewKind
+      ? dateViewTodos
+      : todoNav.kind === "active"
+        ? visibleActiveTodos
+        : [];
     const dragged = pool.find((t) => t.id === draggedId);
     const target = pool.find((t) => t.id === targetTodoId);
     if (!dragged || !target || dragged.pinned !== target.pinned) return;
+    if ((dragged.quadrant ?? "none") !== (target.quadrant ?? "none")) return;
 
-    const sameGroup = pool.filter((t) => t.pinned === dragged.pinned && t.id !== dragged.id);
+    const sameGroup = pool.filter((t) => (
+      t.pinned === dragged.pinned
+      && (t.quadrant ?? "none") === (dragged.quadrant ?? "none")
+      && t.id !== dragged.id
+    ));
     const targetIdx = sameGroup.findIndex((t) => t.id === target.id);
     if (targetIdx < 0) return;
     const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
@@ -2774,6 +2878,173 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     </div>
   ) : null;
 
+  const revealTodo = (todoId: string) => {
+    setHighlightId(todoId);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(`[data-todo-id="${todoId}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    window.setTimeout(() => setHighlightId((cur) => (cur === todoId ? null : cur)), 2200);
+  };
+
+  const sortSwitch = (
+    <div className="todo-view-switch todo-sort-switch" role="group" aria-label="待办排序方式">
+      <button
+        type="button"
+        className={`todo-view-switch__btn ${todoSort === "smart" ? "is-active" : ""}`}
+        aria-pressed={todoSort === "smart"}
+        title="按四象限、置顶与截止时间自动排序"
+        onClick={() => setTodoSort("smart")}
+      >
+        智能排序
+      </button>
+      <button
+        type="button"
+        className={`todo-view-switch__btn ${todoSort === "manual" ? "is-active" : ""}`}
+        aria-pressed={todoSort === "manual"}
+        title="按手动拖拽顺序排列，可拖动调整"
+        onClick={() => setTodoSort("manual")}
+      >
+        手动排序
+      </button>
+    </div>
+  );
+
+  const renderTodoGroups = (
+    groups: ReturnType<typeof groupTodosByQuadrant>,
+    canDrag: boolean,
+  ) => groups.filter((group) => group.items.length).map((group) => (
+    <section
+      key={group.id}
+      className="todo-group"
+      data-todo-group={group.id}
+      aria-label={`${group.label} (${group.items.length})`}
+    >
+      <header className="todo-group__head">
+        <span className="todo-group__dot" aria-hidden="true" />
+        <span className="todo-group__title">{group.label}</span>
+        <span className="todo-group__hint">{group.hint}</span>
+        <span className="todo-group__count">{group.items.length}</span>
+      </header>
+      {group.items.map((todo) => renderRow(todo, canDrag))}
+    </section>
+  ));
+
+  const summaryStrip = (
+    <section className="todo-summary" aria-label="待办概览">
+      <button
+        type="button"
+        data-todo-summary="overdue"
+        className={`todo-summary__item ${activeSummary.overdue ? "is-hot" : ""}`}
+        aria-label={`逾期 ${activeSummary.overdue} 项，查看逾期任务`}
+        title="查看逾期任务"
+        onClick={() => setTodoNav({ kind: "overdue" })}
+      >
+        <span className="todo-summary__value">{activeSummary.overdue}</span>
+        <span className="todo-summary__label">逾期</span>
+      </button>
+      <button
+        type="button"
+        data-todo-summary="today"
+        className={`todo-summary__item ${activeSummary.today ? "is-hot" : ""}`}
+        aria-label={`今日 ${activeSummary.today} 项，查看今日任务`}
+        title="查看今日任务"
+        onClick={() => setTodoNav({ kind: "today" })}
+      >
+        <span className="todo-summary__value">{activeSummary.today}</span>
+        <span className="todo-summary__label">今日</span>
+      </button>
+      <button
+        type="button"
+        data-todo-summary="q1"
+        className={`todo-summary__item ${activeSummary.q1 ? "is-hot" : ""}`}
+        aria-label={`重要且紧急 ${activeSummary.q1} 项，只看这一组`}
+        aria-pressed={quadrantFocus === "q1"}
+        title="只看重要且紧急的待办"
+        onClick={() => {
+          setViewMode("list");
+          setQuadrantFocus((cur) => (cur === "q1" ? null : "q1"));
+        }}
+      >
+        <span className="todo-summary__value">{activeSummary.q1}</span>
+        <span className="todo-summary__label">重要且紧急</span>
+      </button>
+      <button
+        type="button"
+        data-todo-summary="all"
+        className="todo-summary__item"
+        aria-label={`全部未完成 ${activeSummary.total} 项，清除筛选`}
+        title="查看全部未完成待办"
+        onClick={() => {
+          setViewMode("list");
+          setQuadrantFocus(null);
+          setColorFilter("all");
+          setDraftColor(null);
+        }}
+      >
+        <span className="todo-summary__value">{activeSummary.total}</span>
+        <span className="todo-summary__label">全部未完成</span>
+      </button>
+    </section>
+  );
+
+  const nextTodoCard = nextTodo ? (
+    <section className="todo-next" aria-label="下一步" data-next-todo-id={nextTodo.id}>
+      <div className="todo-next__eyebrow">
+        <ArrowRight size={13} aria-hidden="true" />
+        <span>下一步</span>
+      </div>
+      <div className="todo-next__main">
+        <div className="todo-next__body">
+          <button
+            type="button"
+            className="todo-next__title"
+            title="点击定位到这条待办"
+            onClick={() => revealTodo(nextTodo.id)}
+          >
+            {nextTodo.title}
+          </button>
+          <div className="todo-next__meta">
+            {nextTodo.quadrant ? (
+              <span className={`todo-next__tag todo-quadrant-${nextTodo.quadrant}`}>
+                {todoQuadrantLabel(nextTodo.quadrant)}
+              </span>
+            ) : (
+              <span className="todo-next__tag">未分象限</span>
+            )}
+            {nextTodo.project ? (
+              <span className="todo-next__tag">
+                <FolderKanban size={11} aria-hidden="true" />
+                <span>{nextTodo.project}</span>
+              </span>
+            ) : null}
+            {nextTodo.dueAt ? (
+              <span
+                className={`todo-next__tag todo-next__tag--due ${isTodoDueOverdue(nextTodo.dueAt) ? "is-overdue" : ""}`}
+              >
+                <CalendarClock size={11} aria-hidden="true" />
+                <span>{formatTodoDue(nextTodo.dueAt)}</span>
+              </span>
+            ) : null}
+            {nextTodo.pinned ? (
+              <span className="todo-next__tag">
+                <Pin size={11} aria-hidden="true" />
+                <span>已置顶</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="todo-check todo-next__check"
+          aria-label={`完成 ${nextTodo.title}`}
+          title="完成这条待办"
+          onClick={() => void handleToggleComplete(nextTodo)}
+        />
+      </div>
+    </section>
+  ) : null;
+
   return (
     <main ref={onSurfaceRef} className="todo-ws" aria-label="极简待办">
       <div className="todo-ws__scroll">
@@ -2815,6 +3086,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                 <div className="todo-mobile-filters">{filterPills}</div>
               ) : null}
 
+              {viewMode === "list" ? summaryStrip : null}
+              {viewMode === "list" ? nextTodoCard : null}
+
               <div className="todo-view-bar">
                 <button
                   type="button"
@@ -2825,26 +3099,29 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                   <FolderKanban size={13} aria-hidden="true" />
                   <span>管理项目</span>
                 </button>
-                <div className="todo-view-switch" role="group" aria-label="待办视图">
-                  <button
-                    type="button"
-                    className={`todo-view-switch__btn ${viewMode === "list" ? "is-active" : ""}`}
-                    aria-pressed={viewMode === "list"}
-                    onClick={() => setViewMode("list")}
-                  >
-                    <List size={13} aria-hidden="true" />
-                    <span>列表</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`todo-view-switch__btn ${viewMode === "matrix" ? "is-active" : ""}`}
-                    aria-pressed={viewMode === "matrix"}
-                    title="按项目分档，每个项目按四象限划分"
-                    onClick={() => setViewMode("matrix")}
-                  >
-                    <Grid2x2 size={13} aria-hidden="true" />
-                    <span>项目四象限</span>
-                  </button>
+                <div className="todo-view-bar__controls">
+                  {viewMode === "list" ? sortSwitch : null}
+                  <div className="todo-view-switch" role="group" aria-label="待办视图">
+                    <button
+                      type="button"
+                      className={`todo-view-switch__btn ${viewMode === "list" ? "is-active" : ""}`}
+                      aria-pressed={viewMode === "list"}
+                      onClick={() => setViewMode("list")}
+                    >
+                      <List size={13} aria-hidden="true" />
+                      <span>列表</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`todo-view-switch__btn ${viewMode === "matrix" ? "is-active" : ""}`}
+                      aria-pressed={viewMode === "matrix"}
+                      title="按项目分档，每个项目按四象限划分"
+                      onClick={() => setViewMode("matrix")}
+                    >
+                      <Grid2x2 size={13} aria-hidden="true" />
+                      <span>项目四象限</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -3158,13 +3435,24 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                     );
                   })}
                 </div>
-              ) : visibleActiveTodos.length ? (
-                <div className="todo-list" role="list" aria-label="进行中待办">
-                  {visibleActiveTodos.map((todo) => renderRow(todo, true))}
+              ) : focusFilteredActiveTodos.length ? (
+                <div className="todo-list todo-list--grouped" role="list" aria-label="进行中待办">
+                  {renderTodoGroups(activeGroups, todoSort === "manual")}
                 </div>
               ) : (
                 <div className="todo-empty">
-                  <p>{colorFilter === "all" ? "手头事项已全部清零。" : "当前颜色分类下没有待办。"}</p>
+                  <p>
+                    {colorFilter !== "all"
+                      ? "当前颜色分类下没有待办。"
+                      : quadrantFocus
+                        ? `「${TODO_QUADRANT_GROUPS.find((group) => group.id === quadrantFocus)?.label ?? ""}」下没有待办。`
+                        : "手头事项已全部清零。"}
+                  </p>
+                  {quadrantFocus ? (
+                    <button type="button" className="btn btn--sm" onClick={() => setQuadrantFocus(null)}>
+                      查看全部未完成
+                    </button>
+                  ) : null}
                 </div>
               )}
 
@@ -3195,10 +3483,11 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                   <span className="todo-header__sub">{dueViewSubtitle}</span>
                 </div>
               </header>
+              <div className="todo-view-bar todo-view-bar--end">{sortSwitch}</div>
               {dueViewKind === "tomorrow" ? <p className="todo-view-hint">{dueViewEmptyHint}</p> : null}
               {dateViewTodos.length ? (
-                <div className="todo-list" role="list" aria-label={dueViewTitle}>
-                  {dateViewTodos.map((todo) => renderRow(todo, true))}
+                <div className="todo-list todo-list--grouped" role="list" aria-label={dueViewTitle}>
+                  {renderTodoGroups(dateGroups, todoSort === "manual")}
                 </div>
               ) : (
                 <div className="todo-empty">

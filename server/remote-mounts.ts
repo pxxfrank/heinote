@@ -241,13 +241,13 @@ function detectSpaceKindAndRoot(store: Store, spaceId: string): { spaceKind: Mou
     return { spaceKind: "knowledge_base", rootPageId: kb.homePageId, spaceName };
   }
   const rows = store.all(
-    "SELECT id, value FROM records WHERE scope=? AND collection='pages' ORDER BY id ASC",
+    "SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='pages' ORDER BY id ASC",
     spaceId,
   );
   const roots: Array<{ id: string; kind: string; title: string; archived: boolean }> = [];
   for (const row of rows) {
     try {
-      const value = JSON.parse(String(row.value)) as Record<string, unknown>;
+      const value = store.recordFromRow(row);
       if (value.share_space_id === spaceId) {
         roots.push({
           id: String(row.id),

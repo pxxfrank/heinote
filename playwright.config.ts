@@ -73,6 +73,7 @@ const FUNCTIONAL_SPECS = [
   "commit-flicker-browser.test.ts",
   "table-todos-browser.test.ts",
   "todo-due-views-browser.test.ts",
+  "todo-focus-browser.test.ts",
 ];
 
 const PERF_SPECS = [

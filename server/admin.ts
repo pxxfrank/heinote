@@ -1178,7 +1178,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
     // Storage breakdown: records vs versions, file MIME categories, top consumers & largest files
     let recordsBytes = 0;
     let versionsBytes = 0;
-    for (const r of store.all("SELECT collection, COALESCE(SUM(length(CAST(value AS BLOB))),0) AS bytes FROM records GROUP BY collection")) {
+    for (const r of store.all("SELECT collection, COALESCE(SUM(length(CAST(value AS BLOB)) + COALESCE(length(payload), 0)),0) AS bytes FROM records GROUP BY collection")) {
       const col = String(r.collection);
       const b = Number(r.bytes ?? 0);
       if (col === "versions") versionsBytes += b;

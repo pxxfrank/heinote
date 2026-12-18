@@ -1,4 +1,4 @@
-import { fail, type Actor, type Row, type Store } from "./store.ts";
+import { fail, type Actor, type Store } from "./store.ts";
 
 export const PURGE_QUEUE_DDL = `
   CREATE TABLE IF NOT EXISTS purge_queue(
@@ -192,13 +192,13 @@ export class PurgeManager {
 
     if (primaryScope.startsWith("user:")) {
       const sharedPointers = this.store.all(
-        "SELECT id,value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.share_space_id') IS NOT NULL",
+        "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.share_space_id') IS NOT NULL",
         primaryScope,
       );
       for (const row of sharedPointers) {
         const candidateId = String(row.id);
         if (candidateId === pageId) continue;
-        const candidateValue = JSON.parse(String(row.value)) as Row;
+        const candidateValue = this.store.recordFromRow(row);
         const childShareSpace = typeof candidateValue.share_space_id === "string" ? candidateValue.share_space_id : "";
         if (!childShareSpace || this.store.knowledgeBases.get(childShareSpace)) continue;
         if (!this.isDescendantInScope(primaryScope, candidateId, pageId)) continue;

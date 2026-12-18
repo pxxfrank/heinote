@@ -22,6 +22,8 @@ const externalScope = (scope: string) => scope.startsWith("user:") ? "personal" 
 /** Collect `rootId` and all of its descendants inside `scope` via one indexed
  *  page-table scan (cycle-safe, O(N)). */
 function collectSubtree(store: Store, scope: string, rootId: string): { ids: string[]; rows: Map<string, Row> } {
+  // Only parent_id and share_space_id are read here; both stay in the small
+  // SQL-visible metadata, so a large compressed body need not be inflated.
   const raw = store.all("SELECT id, value FROM records WHERE scope=? AND collection='pages'", scope);
   const rows = new Map<string, Row>();
   const children = new Map<string, string[]>();
@@ -94,9 +96,9 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
         const chunk = descendantIds.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
         store.db.prepare(
-          `INSERT INTO records(scope,collection,id,value)
-           SELECT ?,collection,id,value FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})
-           ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value`,
+          `INSERT INTO records(scope,collection,id,value,payload,payload_codec,logical_bytes)
+           SELECT ?,collection,id,value,payload,payload_codec,logical_bytes FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})
+           ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value, payload=excluded.payload, payload_codec=excluded.payload_codec, logical_bytes=excluded.logical_bytes`,
         ).run(toScope, fromScope, ...chunk);
         store.db.prepare(
           `DELETE FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`,
@@ -107,9 +109,9 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
           const chunk = allIds.slice(i, i + 400);
           const marks = chunk.map(() => "?").join(",");
           store.db.prepare(
-            `INSERT INTO records(scope,collection,id,value)
-             SELECT ?,collection,id,value FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})
-             ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value`,
+            `INSERT INTO records(scope,collection,id,value,payload,payload_codec,logical_bytes)
+             SELECT ?,collection,id,value,payload,payload_codec,logical_bytes FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})
+             ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value, payload=excluded.payload, payload_codec=excluded.payload_codec, logical_bytes=excluded.logical_bytes`,
           ).run(toScope, fromScope, collection, ...chunk);
           store.db.prepare(
             `DELETE FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})`,
@@ -206,6 +208,9 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       rootPageId: string,
       ids: readonly string[],
     ) => {
+      // Without attachments there is nothing to re-home, so avoid decoding
+      // every page and block in a large subtree just to discover that.
+      if (!store.one("SELECT 1 FROM files WHERE scope=? LIMIT 1", fromScope)) return;
       const copyFileRow = (path: string) => {
         store.db.prepare(
           `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
@@ -243,23 +248,23 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
         const chunk = ids.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
         for (const row of store.all(
-          `SELECT id, value FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`,
+          `SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`,
           toScope,
           ...chunk,
         )) {
           const targetId = String(row.id);
-          const parsed = JSON.parse(String(row.value)) as Row;
+          const parsed = store.recordFromRow(row);
           if (!rewriteStoredFiles(parsed)) continue;
           store.put(toScope, "pages", targetId, parsed);
           if (targetId === rootPageId) store.put(fromScope, "pages", targetId, parsed);
         }
         for (const row of store.all(
-          `SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
+          `SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
           toScope,
           ...chunk,
         )) {
           const blockId = String(row.id);
-          const parsed = JSON.parse(String(row.value)) as Row;
+          const parsed = store.recordFromRow(row);
           if (!rewriteStoredFiles(parsed)) continue;
           store.put(toScope, "blocks", blockId, parsed);
         }

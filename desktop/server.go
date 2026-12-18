@@ -251,7 +251,10 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 		exitCh <- cmd.Wait()
 	}()
 
-	if err := waitForHealth(port, 15*time.Second, exitCh); err != nil {
+	// The first start after a storage migration may need to compress and
+	// VACUUM a large vault. Give that one-time startup room instead of
+	// rolling back a healthy update. This matches the update runner's wait.
+	if err := waitForHealth(port, 300*time.Second, exitCh); err != nil {
 		_ = stdin.Close()
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()

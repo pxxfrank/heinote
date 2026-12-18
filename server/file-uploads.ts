@@ -776,10 +776,10 @@ export function listScopeFiles(
   if (rows.length) {
     // 1. Scan active pages in this scope.
     const pageMeta = new Map<string, ScopeFilePageRef>();
-    for (const row of store.all("SELECT id, value FROM records WHERE scope=? AND collection='pages'", scope)) {
+    for (const row of store.all("SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='pages'", scope)) {
       const pageId = String(row.id);
       try {
-        const parsed = JSON.parse(String(row.value)) as Record<string, unknown>;
+        const parsed = store.recordFromRow(row);
         const info: ScopeFilePageRef = {
           id: pageId,
           title: pageTitleFromValue(parsed),
@@ -795,11 +795,11 @@ export function listScopeFiles(
     }
 
     // 2. Scan active blocks in this scope.
-    for (const row of store.all("SELECT value FROM records WHERE scope=? AND collection='blocks'", scope)) {
-      const text = String(row.value);
-      if (!text.includes("files/") && !text.includes("chat/")) continue;
+    for (const row of store.all("SELECT value, payload, payload_codec FROM records WHERE scope=? AND collection='blocks'", scope)) {
       try {
-        const parsed = JSON.parse(text) as Record<string, unknown>;
+        const parsed = store.recordFromRow(row);
+        const text = JSON.stringify(parsed);
+        if (!text.includes("files/") && !text.includes("chat/")) continue;
         const pageId = typeof parsed.page === "string" ? parsed.page : "";
         const info = pageMeta.get(pageId);
         extractMentionedFileRefs(parsed, (path, name) => {
@@ -831,10 +831,9 @@ export function listScopeFiles(
     // 4. Scan historical version snapshots (reassembling multi-part payloads so
     //    escaped JSON inside `payload` and part boundaries are decoded cleanly).
     const versionGroups = new Map<string, Array<{ part: number; payload: string }>>();
-    for (const row of store.all("SELECT value FROM records WHERE scope=? AND collection='versions'", scope)) {
-      const raw = String(row.value);
+    for (const row of store.all("SELECT value, payload, payload_codec FROM records WHERE scope=? AND collection='versions'", scope)) {
       try {
-        const parsed = JSON.parse(raw) as { page?: string; version?: string; generation?: string; part?: number; payload?: string };
+        const parsed = store.recordFromRow(row) as { page?: string; version?: string; generation?: string; part?: number; payload?: string };
         if (typeof parsed.payload !== "string") continue;
         const key = `${parsed.page ?? ""}\0${parsed.version ?? ""}\0${parsed.generation ?? ""}`;
         const list = versionGroups.get(key);

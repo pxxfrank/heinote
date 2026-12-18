@@ -2190,3 +2190,298 @@
     margin-top: 0;
   }
 }
+
+/* ── Focused todo dashboard: what is left, what is next, and the same
+   importance / urgency kept together ── */
+.todo-view-bar__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.todo-view-bar--end {
+  justify-content: flex-end;
+}
+
+.todo-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.todo-summary__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md, 10px);
+  background: var(--paper);
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.todo-summary__item:hover {
+  background: var(--fill-hover);
+}
+
+.todo-summary__item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.todo-summary__item[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  background: var(--blue-tint);
+}
+
+.todo-summary__value {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.15;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-summary__label {
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todo-summary__item.is-hot[data-todo-summary="overdue"] .todo-summary__value,
+.todo-summary__item.is-hot[data-todo-summary="q1"] .todo-summary__value {
+  color: var(--danger);
+}
+
+.todo-summary__item.is-hot[data-todo-summary="today"] .todo-summary__value {
+  color: var(--blue);
+}
+
+/* Next step: the one thing to pick up now, with a direct complete action. */
+.todo-next {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--hairline));
+  border-radius: var(--r-md, 12px);
+  background: color-mix(in srgb, var(--blue-tint) 55%, var(--paper));
+}
+
+.todo-next__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--blue);
+}
+
+.todo-next__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.todo-next__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.todo-next__title {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.todo-next__title:hover {
+  color: var(--blue);
+}
+
+.todo-next__title:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+.todo-next__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-next__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.todo-next__tag > span:not([class]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-next__tag.todo-quadrant-q1 {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  color: var(--danger);
+}
+
+.todo-next__tag.todo-quadrant-q2 {
+  border-color: color-mix(in srgb, var(--blue) 30%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  color: var(--blue);
+}
+
+.todo-next__tag.todo-quadrant-q3 {
+  border-color: color-mix(in srgb, var(--text-orange) 32%, transparent);
+  background: color-mix(in srgb, var(--text-orange) 8%, transparent);
+  color: var(--text-orange);
+}
+
+.todo-next__tag--due.is-overdue {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+}
+
+.todo-next__check {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Quadrant groups in the list views. */
+.todo-list--grouped {
+  gap: 2px;
+}
+
+.todo-group {
+  min-width: 0;
+}
+
+.todo-group + .todo-group {
+  margin-top: 6px;
+}
+
+.todo-group__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 10px 5px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.todo-group__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ink-4);
+}
+
+.todo-group[data-todo-group="q1"] .todo-group__dot {
+  background: var(--danger);
+}
+
+.todo-group[data-todo-group="q2"] .todo-group__dot {
+  background: var(--blue);
+}
+
+.todo-group[data-todo-group="q3"] .todo-group__dot {
+  background: var(--text-orange);
+}
+
+.todo-group[data-todo-group="q4"] .todo-group__dot {
+  background: var(--ink-3);
+}
+
+.todo-group[data-todo-group="none"] .todo-group__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ink-4);
+}
+
+.todo-group__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.todo-group__hint {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.todo-group__count {
+  margin-left: auto;
+  padding-left: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .todo-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .todo-summary__item {
+    padding: 7px 9px;
+  }
+
+  .todo-summary__value {
+    font-size: 18px;
+  }
+
+  .todo-next {
+    padding: 10px 12px;
+  }
+
+  .todo-view-bar__controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .todo-group__head {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}

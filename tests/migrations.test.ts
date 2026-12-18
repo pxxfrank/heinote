@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { migrateDatabase, LATEST_VERSION } from "../server/migrations/index.ts";
 import { Store } from "../server/store.ts";
+import { decodeRecord } from "../server/record-codec.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "heinote-migrations-"));
 const dbPath = (dataDir: string) => join(dataDir, "notes.sqlite");
@@ -214,10 +215,11 @@ test("UC-60 迁移 009：清理旧 Yjs 表、建立语义操作日志表并重�
     assert.equal(tables.has("collaboration_pages"), true);
     assert.equal(tables.has("collaboration_ops"), true);
 
-    const rec = check.prepare("SELECT value FROM records WHERE scope='user:u1' AND id='p1'").get() as { value: string };
-    assert.ok(rec.value.includes("Keep"));
+    const rec = check.prepare("SELECT value, payload, payload_codec FROM records WHERE scope='user:u1' AND id='p1'").get() as { value: string; payload: unknown; payload_codec: unknown };
+    assert.ok(JSON.stringify(decodeRecord(rec.value, rec.payload, rec.payload_codec)).includes("Keep"));
     const usage = check.prepare("SELECT records_bytes, docs_bytes, archives_bytes FROM scope_usage WHERE scope='user:u1'").get() as { records_bytes: number; docs_bytes: number; archives_bytes: number };
-    assert.equal(usage.records_bytes, rec.value.length);
+    const logical = check.prepare("SELECT COALESCE(logical_bytes, LENGTH(value)) AS n FROM records WHERE scope='user:u1' AND id='p1'").get() as { n: number };
+    assert.equal(usage.records_bytes, logical.n);
     assert.equal(usage.docs_bytes, 0);
     assert.equal(usage.archives_bytes, 0);
   } finally {

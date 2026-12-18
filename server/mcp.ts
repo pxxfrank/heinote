@@ -403,13 +403,13 @@ const TOOLS: ToolDefinition[] = [
       }
       const md = exportPageMarkdown(store, who, pageId);
       const childRows = store.all(
-        "SELECT id, value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
+        "SELECT id, value, payload, payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
         scope,
         pageId,
       );
       const children: Array<{ id: string; title: string; kind: string }> = [];
       for (const row of childRows) {
-        const val = JSON.parse(String(row.value)) as NotePage;
+        const val = store.recordFromRow(row) as NotePage;
         if (val.archived || val.purging || val.kind === "memo" || val.kind === "todo") continue;
         children.push({ id: String(row.id), title: pageName(val), kind: val.kind });
       }

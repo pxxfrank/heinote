@@ -280,12 +280,12 @@ function loadBlockTreesByTodoIds(store: Store, scope: string, todoIds: readonly 
     if (!slice.length) continue;
     const marks = slice.map(() => "?").join(",");
     const rows = store.all(
-      `SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
+      `SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
       scope,
       ...slice,
     );
     for (const row of rows) {
-      const value = JSON.parse(String(row.value)) as Row;
+      const value = store.recordFromRow(row);
       const pageId = typeof value.page === "string" ? value.page : "";
       if (!pageId) continue;
       grouped.get(pageId)?.push({ id: String(row.id), value });
@@ -465,12 +465,12 @@ function fallbackTitleForTodo(tree: BlockTree, attachments: readonly StoredFile[
 
 function loadAllPersonalTodoRows(store: Store, scope: string): Row[] {
   const rows = store.all(
-    "SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
+    "SELECT value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
     scope,
   );
   const out: Row[] = [];
   for (const row of rows) {
-    const value = JSON.parse(String(row.value)) as Row;
+    const value = store.recordFromRow(row);
     if (value.purging) continue;
     out.push(value);
   }
@@ -665,11 +665,11 @@ export function updatePersonalTodoProjects(
     let renamed = 0;
     let cleared = 0;
     const rows = store.all(
-      "SELECT id,value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
+      "SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
       scope,
     );
     for (const row of rows) {
-      const value = JSON.parse(String(row.value)) as Row;
+      const value = store.recordFromRow(row);
       const project = normalizeTodoProject(value.project);
       if (!project) continue;
       let target: string | undefined = project;

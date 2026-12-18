@@ -66,12 +66,12 @@ function freshTodoTitle(block: Row): { content: InlineContent; words: string } |
  *  createPersonalTodo puts one. */
 function freshTodoOrder(store: Store, scope: string): number {
   const rows = store.all(
-    "SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
+    "SELECT value, payload, payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'",
     scope,
   );
   let min = 1024;
   for (const row of rows) {
-    const value = JSON.parse(String(row.value)) as Row;
+    const value = store.recordFromRow(row);
     if (value.archived || value.completed_at || value.purging) continue;
     const order = typeof value.todo_order === "number" && Number.isFinite(value.todo_order) ? value.todo_order : 0;
     if (order < min) min = order;
@@ -91,12 +91,12 @@ function personalScopeOf(actor: Actor): string {
 function todosSourcedFromBlock(store: Store, scope: string, blockId: string): Row[] {
   return store
     .all(
-      "SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'"
+      "SELECT value, payload, payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='todo'"
       + " AND json_extract(value,'$.source_block_id')=?",
       scope,
       blockId,
     )
-    .map((row) => JSON.parse(String(row.value)) as Row)
+    .map((row) => store.recordFromRow(row))
     .filter((row) => !row.purging);
 }
 

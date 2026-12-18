@@ -84,12 +84,12 @@ function loadBlockTrees(store: Store, scope: string, pageIds: readonly string[])
     if (!slice.length) continue;
     const marks = slice.map(() => "?").join(",");
     const rows = store.all(
-      `SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
+      `SELECT id,value,payload,payload_codec FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
       scope,
       ...slice,
     );
     for (const row of rows) {
-      const value = JSON.parse(String(row.value)) as Row;
+      const value = store.recordFromRow(row);
       const pageId = typeof value.page === "string" ? value.page : "";
       if (!pageId) continue;
       grouped.get(pageId)?.push({ id: String(row.id), value });
@@ -321,14 +321,14 @@ function loadAllPersonalMemoRows(store: Store, scope: string): {
   byId: Map<string, Row>;
 } {
   const sqlRows = store.all(
-    "SELECT value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='memo'",
+    "SELECT value,payload,payload_codec FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.kind')='memo'",
     scope,
   );
   const topRows: Row[] = [];
   const commentsByParent = new Map<string, Row[]>();
   const byId = new Map<string, Row>();
   for (const sqlRow of sqlRows) {
-    const value = JSON.parse(String(sqlRow.value)) as Row;
+    const value = store.recordFromRow(sqlRow);
     if (value.purging) continue;
     const rowId = String(value.id);
     byId.set(rowId, value);

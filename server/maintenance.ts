@@ -142,13 +142,17 @@ export class MaintenanceManager {
     let lastRowId = 0;
     while (true) {
       const chunk = this.store.all(
-        "SELECT rowid, value FROM records WHERE rowid > ? AND collection IN ('pages','blocks') ORDER BY rowid ASC LIMIT 500",
+        "SELECT rowid, value, payload, payload_codec FROM records WHERE rowid > ? AND collection IN ('pages','blocks') ORDER BY rowid ASC LIMIT 500",
         lastRowId,
       );
       if (!chunk.length) break;
       for (const row of chunk) {
         lastRowId = Number(row.rowid);
-        extractFilePaths(String(row.value), referencedPaths);
+        try {
+          extractFilePaths(JSON.stringify(this.store.recordFromRow(row)), referencedPaths);
+        } catch {
+          extractFilePaths(String(row.value), referencedPaths);
+        }
       }
     }
 
@@ -175,14 +179,14 @@ export class MaintenanceManager {
     let lastVerRowId = 0;
     while (true) {
       const chunk = this.store.all(
-        "SELECT rowid, scope, value FROM records WHERE rowid > ? AND collection='versions' ORDER BY rowid ASC LIMIT 500",
+        "SELECT rowid, scope, value, payload, payload_codec FROM records WHERE rowid > ? AND collection='versions' ORDER BY rowid ASC LIMIT 500",
         lastVerRowId,
       );
       if (!chunk.length) break;
       for (const row of chunk) {
         lastVerRowId = Number(row.rowid);
         try {
-          const parsed = JSON.parse(String(row.value)) as { page?: string; version?: string; generation?: string; part?: number; payload?: string };
+          const parsed = this.store.recordFromRow(row) as { page?: string; version?: string; generation?: string; part?: number; payload?: string };
           if (typeof parsed.payload !== "string") continue;
           const key = `${String(row.scope)}\0${parsed.page ?? ""}\0${parsed.version ?? ""}\0${parsed.generation ?? ""}`;
           const list = versionGroups.get(key);
@@ -399,7 +403,23 @@ export class MaintenanceManager {
       minRetentionMs: options.minOpRetentionMs,
       hardMaxOpsPerPage: options.hardMaxOpsPerPage,
     });
+    this.optimizeDatabase();
     return { files, prunedRequests, compactedTombstones, prunedCollaborationOps };
+  }
+
+  /** Keep SQLite's planner statistics, WAL, and page file tidy without
+   *  blocking writes. Records are compressed at rest (migration 023), so the
+   *  incremental vacuum returns pages freed by deletes and purges. */
+  optimizeDatabase(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    try {
+      this.store.db.exec("PRAGMA optimize;");
+      const mode = this.store.db.prepare("PRAGMA auto_vacuum").get() as { auto_vacuum?: number } | undefined;
+      if (Number(mode?.auto_vacuum ?? 0) > 0) this.store.db.exec("PRAGMA incremental_vacuum(256);");
+      this.store.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+    } catch (error) {
+      if (this.store.db.isOpen) console.warn(`maintenance: 数据库整理失败（${error instanceof Error ? error.message : String(error)}）`);
+    }
   }
 
   private pruneOAuthExpired(): void {

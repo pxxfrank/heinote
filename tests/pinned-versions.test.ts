@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PINNED_VERSION_LIMIT } from "../schema.ts";
 import { startServer } from "../server/index.ts";
+import { decodeRecord, encodeRecord } from "../server/record-codec.ts";
 
 type Json = any;
 interface Reply {
@@ -161,14 +162,16 @@ test("manual pinned versions: naming, limit of 10, pruning immunity, restore, an
   const db = new DatabaseSync(join(dir, "notes.sqlite"));
   const oldDate = new Date(Date.now() - 60 * 86400000).toISOString();
   for (const row of db.prepare(
-    "SELECT scope, id, value FROM records WHERE collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
-  ).all(pageId, pin1.body.id) as Array<{ scope: string; id: string; value: string }>) {
-    const val = JSON.parse(row.value);
+    "SELECT scope, id, value, payload, payload_codec FROM records WHERE collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
+  ).all(pageId, pin1.body.id) as Array<{ scope: string; id: string; value: string; payload: Uint8Array | null; payload_codec: string | null }>) {
+    const val = decodeRecord(row.value, row.payload, row.payload_codec) as Record<string, any>;
     val.created_at = oldDate;
     const payload = JSON.parse(val.payload);
     payload.created_at = oldDate;
     val.payload = JSON.stringify(payload);
-    db.prepare("UPDATE records SET value=? WHERE scope=? AND collection='versions' AND id=?").run(JSON.stringify(val), row.scope, row.id);
+    const encoded = encodeRecord(val, "versions");
+    db.prepare("UPDATE records SET value=?, payload=?, payload_codec=?, logical_bytes=LENGTH(?) WHERE scope=? AND collection='versions' AND id=?")
+      .run(encoded.value, encoded.payload, encoded.payloadCodec, encoded.original, row.scope, row.id);
   }
   db.close();
 

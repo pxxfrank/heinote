@@ -19,7 +19,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { rolldown } from "rolldown";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.112";
+// v0.1.133 first opens the record-compression migration. Its old launcher's
+// 15 s health check is too short for large vaults, so make existing desktops
+// install the new launcher before taking this build. This is a floor, not a
+// per-release requirement, so later hot updates stay available once installed.
+const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.133";
 
 function parseArgs(argv) {
   let outDir = join(ROOT, "release", "desktop-app-bundle");

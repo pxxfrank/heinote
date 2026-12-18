@@ -22,6 +22,7 @@ import migration019 from "./019-public-share-site.ts";
 import migration020 from "./020-remote-mounts.ts";
 import migration021 from "./021-app-connections.ts";
 import migration022 from "./022-agent-runners.ts";
+import migration023 from "./023-record-compression.ts";
 
 /** A migration mutates the open database inside the runner's transaction. */
 export interface Migration {
@@ -34,7 +35,7 @@ export interface Migration {
  * The ordered migration chain. Versions must be contiguous starting at 2;
  * version 1 is the baseline every pre-migration database already carries.
  */
-export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022];
+export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022, migration023];
 export const LATEST_VERSION = MIGRATIONS.length ? Math.max(...MIGRATIONS.map((m) => m.version)) : 1;
 
 const SNAPSHOTS_KEPT = 3;
@@ -115,6 +116,16 @@ export const migrateDatabase = async (dataDir: string, migrations: Migration[] =
         db.exec("ROLLBACK");
         throw new Error(`数据库迁移 ${migration.version}（${migration.description}）失败，已回滚该迁移：${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+    // 023 rewrites record bodies into compressed payloads; a VACUUM both
+    // returns the freed pages to the filesystem and enables incremental
+    // vacuum so ordinary deletes keep the file compact from then on. This is
+    // outside the migration transaction because SQLite cannot VACUUM inside
+    // one.
+    if (pending.some((migration) => migration.version === 23)) {
+      db.exec("PRAGMA auto_vacuum=INCREMENTAL;");
+      db.exec("VACUUM;");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     }
   } finally {
     db.close();
